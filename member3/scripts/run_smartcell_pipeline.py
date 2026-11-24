@@ -36,11 +36,22 @@ from PIL import Image, ImageDraw
 # ---------------------------------------------------------------------------
 # Paths & Default Configuration
 # ---------------------------------------------------------------------------
-BASE_DIR = r"D:\smartcell"
+BASE_DIR = os.environ.get("SMARTCELL_ROOT", os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 VENV_TF_PYTHON = os.path.join(BASE_DIR, "venv", "Scripts", "python.exe")
 VENV_YOLO_GPU_PYTHON = os.path.join(BASE_DIR, "venv_yolo_gpu", "Scripts", "python.exe")
 VENV_YOLO_CPU_PYTHON = os.path.join(BASE_DIR, "venv_yolo", "Scripts", "python.exe")
-VENV_YOLO_PYTHON = VENV_YOLO_GPU_PYTHON if os.path.exists(VENV_YOLO_GPU_PYTHON) else VENV_YOLO_CPU_PYTHON
+
+
+def get_python_exe(candidate_path):
+    """Returns candidate_path if it exists; otherwise falls back to sys.executable."""
+    if candidate_path and os.path.exists(candidate_path):
+        return candidate_path
+    return sys.executable
+
+
+VENV_YOLO_PYTHON = VENV_YOLO_GPU_PYTHON if os.path.exists(VENV_YOLO_GPU_PYTHON) else (
+    VENV_YOLO_CPU_PYTHON if os.path.exists(VENV_YOLO_CPU_PYTHON) else sys.executable
+)
 
 DEFAULT_YOLO_WEIGHTS = os.path.join(BASE_DIR, "results", "yolo_malaria_run", "weights", "best.pt")
 DEFAULT_CNN_MODEL = os.path.join(BASE_DIR, "models", "malaria_cnn_best.keras")
@@ -435,66 +446,173 @@ def create_contact_sheet(crops_metadata, output_path, cols=5, max_items=25):
 
 
 def create_annotated_full_image(image_path, candidates, excluded_wbcs, summary, output_path):
-    """Draws two-stage bounding boxes and screening header banner on full-frame microscope image."""
+    """
+    Draws two-stage bounding boxes on the actual source microscope image for the current run.
+    Preserves exact source aspect ratio, never upscales low-resolution images, and never
+    covers small or medium-resolution images with a fixed-4K black header rectangle.
+    """
     import cv2
 
-    img = cv2.imread(image_path)
-    if img is None:
+    if not image_path or not os.path.exists(image_path):
         return None
+    try:
+        with Image.open(image_path) as pil_im:
+            rgb_np = np.array(pil_im.convert("RGB"))
+            img = cv2.cvtColor(rgb_np, cv2.COLOR_RGB2BGR)
+    except Exception:
+        img = cv2.imread(image_path)
+        if img is None:
+            return None
+
     h, w = img.shape[:2]
+    if h <= 0 or w <= 0:
+        return None
+
+    scale_factor = max(0.35, min(1.0, min(w, h) / 1200.0))
+    box_thick_uninf = max(1, int(round(3 * scale_factor)))
+    box_thick_par = max(2, int(round(5 * scale_factor)))
+    font_scale_lbl = max(0.35, round(0.85 * scale_factor, 2))
+    font_thick_lbl = max(1, int(round(3 * scale_factor)))
 
     # Draw Uninfected RBCs first (Green)
     for c in candidates:
         if c["cnn_predicted_class"] == "Uninfected":
             x1, y1, x2, y2 = c["bbox"]
-            cv2.rectangle(img, (x1, y1), (x2, y2), (113, 204, 46), 3)
+            cv2.rectangle(img, (x1, y1), (x2, y2), (113, 204, 46), box_thick_uninf)
 
     # Draw Parasitized RBCs on top (Red/Crimson)
     for c in candidates:
         if c["cnn_predicted_class"] == "Parasitized":
             x1, y1, x2, y2 = c["bbox"]
-            cv2.rectangle(img, (x1, y1), (x2, y2), (60, 60, 235), 5)
+            cv2.rectangle(img, (x1, y1), (x2, y2), (60, 60, 235), box_thick_par)
             lbl = f"Par {c['cnn_confidence']*100:.0f}%"
-            cv2.putText(img, lbl, (x1, max(35, y1 - 8)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.85, (60, 60, 235), 3, cv2.LINE_AA)
+            cv2.putText(
+                img,
+                lbl,
+                (x1, max(int(20 * scale_factor), y1 - 6)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                font_scale_lbl,
+                (60, 60, 235),
+                font_thick_lbl,
+                cv2.LINE_AA,
+            )
 
     # Draw Excluded WBCs (Blue/Orange)
     for wbc in excluded_wbcs:
         x1, y1, x2, y2 = wbc["clipped_bbox"]
-        cv2.rectangle(img, (x1, y1), (x2, y2), (235, 140, 40), 5)
-        cv2.putText(img, f"WBC (Excl {wbc['yolo_confidence']:.2f})", (x1, max(35, y1 - 8)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.9, (235, 140, 40), 3, cv2.LINE_AA)
+        cv2.rectangle(img, (x1, y1), (x2, y2), (235, 140, 40), box_thick_par)
+        cv2.putText(
+            img,
+            f"WBC (Excl {wbc['yolo_confidence']:.2f})",
+            (x1, max(int(20 * scale_factor), y1 - 6)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            font_scale_lbl,
+            (235, 140, 40),
+            font_thick_lbl,
+            cv2.LINE_AA,
+        )
 
-    # Header overlay banner
-    cv2.rectangle(img, (20, 20), (2450, 210), (20, 20, 20), -1)
-    cv2.rectangle(img, (20, 20), (2450, 210), (200, 200, 200), 2)
+    # Only draw the in-frame top-left header banner on high-resolution full-smear fields
+    # (>= 1600x900 px) where the banner occupies < 9% of frame height. Never draw a large
+    # black banner over smaller images or single-cell crops.
+    if w >= 1600 and h >= 900:
+        banner_x2 = min(2450, w - 20)
+        banner_y2 = min(210, int(h * 0.09))
+        cv2.rectangle(img, (20, 20), (banner_x2, banner_y2), (20, 20, 20), -1)
+        cv2.rectangle(img, (20, 20), (banner_x2, banner_y2), (200, 200, 200), 2)
 
-    cnt = summary["counts"]
-    cv2.putText(
-        img,
-        f"SMARTCELL TWO-STAGE SCREENING PROTOTYPE | {summary['image_filename']} ({w}x{h})",
-        (45, 75), cv2.FONT_HERSHEY_SIMPLEX, 1.35, (255, 255, 255), 3, cv2.LINE_AA
-    )
-    cv2.putText(
-        img,
-        f"Valid RBCs: {cnt['valid_candidate_rbc_crops']} | "
-        f"CNN Parasitized: {cnt['cnn_parasitized_rbc_count']} | "
-        f"CNN Uninfected: {cnt['cnn_uninfected_rbc_count']} | "
-        f"Est. Parasitemia (Raw Crop): {summary['parasitemia_estimate']['raw_crop_parasitemia_percent']:.2f}% "
-        f"(Masked Crop: {summary['parasitemia_estimate']['ellipse_masked_parasitemia_percent']:.2f}%)",
-        (45, 135), cv2.FONT_HERSHEY_SIMPLEX, 1.15, (100, 255, 255), 3, cv2.LINE_AA
-    )
-    cv2.putText(
-        img,
-        "EXPERIMENTAL RESEARCH PROTOTYPE ONLY - NOT A CLINICAL MEDICAL DIAGNOSIS",
-        (45, 185), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (120, 180, 255), 2, cv2.LINE_AA
-    )
+        cnt = summary["counts"]
+        valid_n = cnt.get("valid_candidate_rbc_crops", 0)
+        par_est = summary.get("parasitemia_estimate") or {}
+        if valid_n > 0 and par_est.get("raw_crop_parasitemia_percent") is not None:
+            par_str = (
+                f"Est. Parasitemia (Raw Crop): {par_est['raw_crop_parasitemia_percent']:.2f}% "
+                f"(Masked Crop: {par_est['ellipse_masked_parasitemia_percent']:.2f}%)"
+            )
+        else:
+            par_str = "Est. Parasitemia: N/A (0 valid RBC crops)"
 
-    # Save scaled overview (1920px width) for fast viewing
-    out_w = 1920
-    out_h = int(round(out_w * h / float(w)))
-    resized = cv2.resize(img, (out_w, out_h), interpolation=cv2.INTER_AREA)
-    cv2.imwrite(output_path, resized, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        cv2.putText(
+            img,
+            f"SMARTCELL TWO-STAGE SCREENING PROTOTYPE | {summary['image_filename']} ({w}x{h})",
+            (45, 75),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1.35,
+            (255, 255, 255),
+            3,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            img,
+            f"Valid RBCs: {valid_n} | "
+            f"CNN Parasitized: {cnt['cnn_parasitized_rbc_count']} | "
+            f"CNN Uninfected: {cnt['cnn_uninfected_rbc_count']} | "
+            f"{par_str}",
+            (45, 135),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1.15,
+            (100, 255, 255),
+            3,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            img,
+            "EXPERIMENTAL RESEARCH PROTOTYPE ONLY - NOT A CLINICAL MEDICAL DIAGNOSIS",
+            (45, 185),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1.0,
+            (120, 180, 255),
+            2,
+            cv2.LINE_AA,
+        )
+
+    # Preserve exact aspect ratio and NEVER upscale low-resolution images
+    if w > 1920:
+        out_w = 1920
+        out_h = max(1, int(round(out_w * h / float(w))))
+        out_img = cv2.resize(img, (out_w, out_h), interpolation=cv2.INTER_AREA)
+    else:
+        out_img = img
+
+    cv2.imwrite(output_path, out_img, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    return output_path
+
+
+def create_annotated_single_cell_image(image_path, single_cell_result, output_path):
+    """
+    Creates the annotated image for Single-Cell Mode directly from the current run's
+    source image, preserving exact native resolution and aspect ratio (no upscaling
+    and no black overlay banner covering the cell). Draws only a thin 2px perimeter
+    border indicating the predicted class (Red = Parasitized, Green = Uninfected).
+    """
+    import cv2
+
+    if not image_path or not os.path.exists(image_path):
+        return None
+    try:
+        with Image.open(image_path) as pil_im:
+            rgb_np = np.array(pil_im.convert("RGB"))
+            img = cv2.cvtColor(rgb_np, cv2.COLOR_RGB2BGR)
+    except Exception:
+        img = cv2.imread(image_path)
+        if img is None:
+            return None
+
+    h, w = img.shape[:2]
+    if h <= 0 or w <= 0:
+        return None
+
+    is_par = (single_cell_result or {}).get("predicted_class") == "Parasitized"
+    border_bgr = (60, 60, 235) if is_par else (113, 204, 46)
+    border_px = max(1, min(3, int(round(min(w, h) * 0.015))))
+    cv2.rectangle(img, (0, 0), (w - 1, h - 1), border_bgr, border_px)
+
+    if w > 1920:
+        out_w = 1920
+        out_h = max(1, int(round(out_w * h / float(w))))
+        img = cv2.resize(img, (out_w, out_h), interpolation=cv2.INTER_AREA)
+
+    cv2.imwrite(output_path, img, [cv2.IMWRITE_JPEG_QUALITY, 95])
     return output_path
 
 
@@ -614,10 +732,10 @@ def run_stage2_cnn(args, stage1_json_path):
         masked_parasitemia = round((par_count_masked / float(total_rbcs)) * 100.0, 4)
         denom_status = f"{par_count_primary} / {total_rbcs} classified RBCs"
     else:
-        primary_parasitemia = 0.0
-        raw_parasitemia = 0.0
-        masked_parasitemia = 0.0
-        denom_status = "0 / 0 (Zero-denominator handled safely: no valid candidate RBCs detected)"
+        primary_parasitemia = None
+        raw_parasitemia = None
+        masked_parasitemia = None
+        denom_status = "No reliable result is available for this image (0 valid candidate RBCs detected)"
 
     stem = s1["image_stem"]
 
@@ -703,6 +821,8 @@ def run_stage2_cnn(args, stage1_json_path):
     # 3. Build Field-Level Summary JSON
     summary = {
         "disclaimer": "EXPERIMENTAL RESEARCH PROTOTYPE ONLY — NOT A CLINICALLY VALIDATED DIAGNOSTIC SYSTEM",
+        "input_mode": "full_smear",
+        "single_cell_result": None,
         "image_filename": s1["image_filename"],
         "image_path": s1["image_path"],
         "image_dimensions": {"width": s1["image_width"], "height": s1["image_height"]},
@@ -745,6 +865,7 @@ def run_stage2_cnn(args, stage1_json_path):
         },
         "confidence_statistics": confidence_stats,
         "parasitemia_estimate": {
+            "applicable": bool(total_rbcs > 0),
             "note": "Experimental image-level estimate (CNN Parasitized RBCs / Total CNN-classified RBCs * 100). Not a clinical measurement.",
             "primary_mode": args.crop_mode,
             "estimated_parasitemia_percent": primary_parasitemia,
@@ -774,6 +895,7 @@ def run_stage2_cnn(args, stage1_json_path):
 
     summary_json_path = os.path.join(output_dir, f"field_summary_{stem}.json")
     summary_txt_path = os.path.join(output_dir, f"field_summary_{stem}.txt")
+    pdf_report_path = os.path.join(output_dir, f"SmartCell_Report_{stem}.pdf")
 
     summary["output_files"] = {
         "output_directory": output_dir,
@@ -783,19 +905,46 @@ def run_stage2_cnn(args, stage1_json_path):
         "cell_predictions_csv": csv_path,
         "rejected_and_excluded_json": rejected_json_path,
         "field_summary_json": summary_json_path,
-        "field_summary_txt": summary_txt_path
+        "field_summary_txt": summary_txt_path,
+        "pdf_report": pdf_report_path
     }
+
+    # Generate PDF Analysis Report using scripts/pdf_report_generator.py
+    pdf_saved = None
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import pdf_report_generator
+        with open(csv_path, "r", encoding="utf-8") as cf_read:
+            csv_rows_for_pdf = list(csv.DictReader(cf_read))
+        with open(rejected_json_path, "r", encoding="utf-8") as rf_read:
+            rej_for_pdf = json.load(rf_read)
+        pdf_saved = pdf_report_generator.generate_pdf_report(
+            output_pdf_path=pdf_report_path,
+            summary_data=summary,
+            cell_predictions=csv_rows_for_pdf,
+            rejected_and_excluded=rej_for_pdf,
+            annotated_image_path=ann_saved,
+            run_id=os.path.basename(output_dir.rstrip("\\/"))
+        )
+        summary["output_files"]["pdf_report"] = pdf_saved
+    except Exception as pdf_err:
+        summary["output_files"]["pdf_report"] = None
+        summary["pdf_generation_warning"] = f"{type(pdf_err).__name__}: {pdf_err}"
 
     with open(summary_json_path, "w", encoding="utf-8") as jf:
         json.dump(summary, jf, indent=2)
 
     # 5. Save Human-Readable Text Report
+    par_disp_primary = f"{primary_parasitemia:.2f}%" if primary_parasitemia is not None else "N/A (No reliable result — 0 valid RBCs)"
+    par_disp_raw = f"{raw_parasitemia:.2f}%" if raw_parasitemia is not None else "N/A (0 valid RBCs)"
+    par_disp_masked = f"{masked_parasitemia:.2f}%" if masked_parasitemia is not None else "N/A (0 valid RBCs)"
     txt_lines = [
         "=" * 78,
         "SMARTCELL TWO-STAGE BLOOD SMEAR ANALYSIS REPORT (EXPERIMENTAL)",
         "=" * 78,
         "DISCLAIMER: Experimental research prototype only. Not a clinical diagnosis.",
         "",
+        f"Input Mode:                   full_smear (Stage 1 YOLOv8n + Stage 2 CNN)",
         f"Image Filename:               {s1['image_filename']}",
         f"Image Path:                   {s1['image_path']}",
         f"Original Dimensions:          {s1['image_width']} x {s1['image_height']} px",
@@ -815,17 +964,17 @@ def run_stage2_cnn(args, stage1_json_path):
         "",
         f"  CNN Classified Parasitized RBCs:    {par_count_primary} (Primary mode: {args.crop_mode})",
         f"  CNN Classified Uninfected RBCs:     {uninf_count_primary}",
-        f"  [Audit] Raw Unmasked Crop Par:      {par_count_raw} / {total_rbcs} ({raw_parasitemia:.2f}%)",
-        f"  [Audit] Ellipse-Masked Crop Par:    {par_count_masked} / {total_rbcs} ({masked_parasitemia:.2f}%)",
+        f"  [Audit] Raw Unmasked Crop Par:      {par_count_raw} / {total_rbcs} ({par_disp_raw})",
+        f"  [Audit] Ellipse-Masked Crop Par:    {par_count_masked} / {total_rbcs} ({par_disp_masked})",
         "",
         "-" * 78,
         "2. EXPERIMENTAL IMAGE-LEVEL PARASITEMIA ESTIMATE",
         "-" * 78,
         f"  Formula:                            CNN Parasitized RBCs / Total Classified RBCs * 100",
         f"  Fraction:                           {denom_status}",
-        f"  Estimated Parasitemia (Primary):    {primary_parasitemia:.2f}%",
-        f"  Estimated Parasitemia (Raw Crop):   {raw_parasitemia:.2f}%",
-        f"  Estimated Parasitemia (Masked):     {masked_parasitemia:.2f}%",
+        f"  Estimated Parasitemia (Primary):    {par_disp_primary}",
+        f"  Estimated Parasitemia (Raw Crop):   {par_disp_raw}",
+        f"  Estimated Parasitemia (Masked):     {par_disp_masked}",
         "  *NOTE: Experimental image-level AI screening estimate, NOT a clinical measurement.*",
         "",
         "-" * 78,
@@ -843,6 +992,7 @@ def run_stage2_cnn(args, stage1_json_path):
         "-" * 78,
         "4. GENERATED OUTPUT FILES",
         "-" * 78,
+        f"  PDF Analysis Report: {pdf_saved}",
         f"  Annotated Image:     {ann_saved}",
         f"  Contact Sheet:       {cs_saved}",
         f"  Crops Directory:     {os.path.join(output_dir, 'crops')}",
@@ -850,6 +1000,347 @@ def run_stage2_cnn(args, stage1_json_path):
         f"  Rejected/Excl JSON:  {rejected_json_path}",
         f"  Summary JSON:        {summary_json_path}",
         f"  Summary TXT:         {summary_txt_path}",
+        "=" * 78
+    ]
+    txt_report = "\n".join(txt_lines) + "\n"
+    with open(summary_txt_path, "w", encoding="utf-8") as tf_out:
+        tf_out.write(txt_report)
+
+    print("\n" + txt_report)
+    return summary_json_path
+
+
+# ---------------------------------------------------------------------------
+# SINGLE-CELL MODE: Direct Stage 2 CNN Classification (Bypassing YOLOv8n)
+# ---------------------------------------------------------------------------
+def run_single_cell_cnn(args):
+    """
+    Executes directly in venv (TensorFlow 2.21.0) when --input-mode single_cell is selected:
+    1. Bypasses Stage 1 YOLOv8n completely.
+    2. Loads the already-cropped single-cell image at native resolution.
+    3. Reuses the exact existing CNN preprocessing ((224, 224, 3) float32 RGB in [0, 255]
+       with internal Rescaling(1.0/255.0) and optional elliptical masking) and threshold.
+    4. Reports one cell's classification only and does NOT calculate or display whole-smear parasitemia.
+    """
+    os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
+    os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
+    import tensorflow as tf
+
+    t0 = time.time()
+    image_path = os.path.abspath(args.image)
+    output_dir = os.path.abspath(args.output_dir)
+    crops_dir = os.path.join(output_dir, "crops")
+    os.makedirs(crops_dir, exist_ok=True)
+
+    if not os.path.exists(image_path):
+        raise FileNotFoundError(f"Input single-cell image not found: {image_path}")
+    if not os.path.exists(args.cnn_model):
+        raise FileNotFoundError(f"CNN model checkpoint not found: {args.cnn_model}")
+
+    class_map = {"0": "Uninfected", "1": "Parasitized"}
+    if os.path.exists(DEFAULT_CLASS_NAMES_JSON):
+        with open(DEFAULT_CLASS_NAMES_JSON, "r", encoding="utf-8") as f:
+            class_map = json.load(f)
+
+    stem = os.path.splitext(os.path.basename(image_path))[0]
+    img_filename = os.path.basename(image_path)
+
+    with Image.open(image_path) as pil_img:
+        rgb_im = pil_img.convert("RGB")
+        img_w, img_h = rgb_im.size
+        crop_np = np.array(rgb_im)
+
+    crop_id = f"{stem}_cell_0001"
+    crop_filename = f"{crop_id}.png"
+    crop_rel_path = os.path.join("crops", crop_filename)
+    crop_abs_path = os.path.join(crops_dir, crop_filename)
+    Image.fromarray(crop_np).save(crop_abs_path)
+
+    cnn_model = tf.keras.models.load_model(args.cnn_model)
+
+    resized_raw = rgb_im.resize((224, 224))
+    raw_arr = np.expand_dims(np.array(resized_raw, dtype=np.float32), axis=0)
+
+    masked_np = apply_elliptical_mask(crop_np)
+    resized_masked = Image.fromarray(masked_np).resize((224, 224))
+    masked_arr = np.expand_dims(np.array(resized_masked, dtype=np.float32), axis=0)
+
+    p_raw = float(cnn_model.predict(raw_arr, verbose=0).flatten()[0])
+    p_mask = float(cnn_model.predict(masked_arr, verbose=0).flatten()[0])
+
+    thresh = float(args.cnn_thresh)
+    use_masked = (args.crop_mode in ("masked", "ellipse_masked"))
+
+    cls_raw = class_map["1"] if p_raw >= thresh else class_map["0"]
+    conf_raw = p_raw if p_raw >= thresh else (1.0 - p_raw)
+
+    cls_mask = class_map["1"] if p_mask >= thresh else class_map["0"]
+    conf_mask = p_mask if p_mask >= thresh else (1.0 - p_mask)
+
+    p_primary = p_mask if use_masked else p_raw
+    cls_primary = cls_mask if use_masked else cls_raw
+    conf_primary = conf_mask if use_masked else conf_raw
+
+    par_count_primary = 1 if cls_primary == "Parasitized" else 0
+    uninf_count_primary = 1 if cls_primary == "Uninfected" else 0
+    par_count_raw = 1 if cls_raw == "Parasitized" else 0
+    par_count_masked = 1 if cls_mask == "Parasitized" else 0
+
+    stage2_elapsed = round(time.time() - t0, 4)
+
+    single_cell_result = {
+        "is_single_cell_mode": True,
+        "crop_id": crop_id,
+        "predicted_class": cls_primary,
+        "confidence": round(conf_primary, 6),
+        "confidence_percent": round(conf_primary * 100.0, 2),
+        "parasitized_prob": round(p_primary, 6),
+        "uninfected_prob": round(1.0 - p_primary, 6),
+        "raw_predicted_class": cls_raw,
+        "raw_confidence": round(conf_raw, 6),
+        "raw_parasitized_prob": round(p_raw, 6),
+        "masked_predicted_class": cls_mask,
+        "masked_confidence": round(conf_mask, 6),
+        "masked_parasitized_prob": round(p_mask, 6),
+        "threshold_used": thresh,
+        "cnn_variant": args.cnn_variant,
+        "crop_mode": args.crop_mode,
+    }
+
+    cand = {
+        "crop_id": crop_id,
+        "bbox": [0, 0, img_w, img_h],
+        "bbox_width": img_w,
+        "bbox_height": img_h,
+        "padded_bbox": [0, 0, img_w, img_h],
+        "yolo_class_id": -1,
+        "yolo_class_name": "Single-Cell Input (YOLO Bypassed)",
+        "yolo_confidence": 1.0,
+        "cnn_predicted_class": cls_primary,
+        "cnn_confidence": round(conf_primary, 6),
+        "cnn_parasitized_prob": round(p_primary, 6),
+        "cnn_uninfected_prob": round(1.0 - p_primary, 6),
+        "cnn_raw_predicted_class": cls_raw,
+        "cnn_raw_parasitized_prob": round(p_raw, 6),
+        "cnn_masked_predicted_class": cls_mask,
+        "cnn_masked_parasitized_prob": round(p_mask, 6),
+        "crop_path": crop_abs_path,
+        "crop_rel_path": crop_rel_path,
+    }
+    candidates = [cand]
+
+    csv_path = os.path.join(output_dir, f"cell_predictions_{stem}.csv")
+    csv_fields = [
+        "crop_id", "image_filename",
+        "bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2", "bbox_width", "bbox_height",
+        "padded_x1", "padded_y1", "padded_x2", "padded_y2",
+        "yolo_class_id", "yolo_class_name", "yolo_confidence",
+        "cnn_predicted_class", "cnn_confidence", "cnn_parasitized_prob", "cnn_uninfected_prob",
+        "cnn_raw_predicted_class", "cnn_raw_parasitized_prob",
+        "cnn_masked_predicted_class", "cnn_masked_parasitized_prob",
+        "crop_rel_path"
+    ]
+    with open(csv_path, "w", newline="", encoding="utf-8") as cf:
+        writer = csv.DictWriter(cf, fieldnames=csv_fields)
+        writer.writeheader()
+        writer.writerow({
+            "crop_id": cand["crop_id"],
+            "image_filename": img_filename,
+            "bbox_x1": 0,
+            "bbox_y1": 0,
+            "bbox_x2": img_w,
+            "bbox_y2": img_h,
+            "bbox_width": img_w,
+            "bbox_height": img_h,
+            "padded_x1": 0,
+            "padded_y1": 0,
+            "padded_x2": img_w,
+            "padded_y2": img_h,
+            "yolo_class_id": -1,
+            "yolo_class_name": "Single-Cell Input (YOLO Bypassed)",
+            "yolo_confidence": 1.0,
+            "cnn_predicted_class": cand["cnn_predicted_class"],
+            "cnn_confidence": cand["cnn_confidence"],
+            "cnn_parasitized_prob": cand["cnn_parasitized_prob"],
+            "cnn_uninfected_prob": cand["cnn_uninfected_prob"],
+            "cnn_raw_predicted_class": cand["cnn_raw_predicted_class"],
+            "cnn_raw_parasitized_prob": cand["cnn_raw_parasitized_prob"],
+            "cnn_masked_predicted_class": cand["cnn_masked_predicted_class"],
+            "cnn_masked_parasitized_prob": cand["cnn_masked_parasitized_prob"],
+            "crop_rel_path": cand["crop_rel_path"],
+        })
+
+    rejected_json_path = os.path.join(output_dir, f"rejected_and_excluded_{stem}.json")
+    with open(rejected_json_path, "w", encoding="utf-8") as rf:
+        json.dump({
+            "image_filename": img_filename,
+            "input_mode": "single_cell",
+            "note": "Stage 1 YOLOv8n detection was bypassed because Single-Cell Mode was explicitly selected.",
+            "excluded_wbc_count": 0,
+            "rejected_or_duplicate_count": 0,
+            "excluded_wbcs": [],
+            "rejected_boxes": []
+        }, rf, indent=2)
+
+    conf_val = round(conf_primary, 4)
+    single_stat = {"count": 1, "mean": conf_val, "median": conf_val, "min": conf_val, "max": conf_val}
+    empty_stat = {"count": 0, "mean": 0.0, "median": 0.0, "min": 0.0, "max": 0.0}
+    confidence_stats = {
+        "yolo_detection_confidence": empty_stat,
+        "cnn_overall_confidence": single_stat,
+        "cnn_parasitized_confidence": single_stat if cls_primary == "Parasitized" else empty_stat,
+        "cnn_uninfected_confidence": single_stat if cls_primary == "Uninfected" else empty_stat,
+    }
+
+    summary = {
+        "disclaimer": "EXPERIMENTAL RESEARCH PROTOTYPE ONLY — NOT A CLINICALLY VALIDATED DIAGNOSTIC SYSTEM",
+        "input_mode": "single_cell",
+        "single_cell_result": single_cell_result,
+        "image_filename": img_filename,
+        "image_path": image_path,
+        "image_dimensions": {"width": img_w, "height": img_h},
+        "hardware_execution": {
+            "stage1_device": "Bypassed (Single-Cell Mode — Direct Stage 2 CNN)",
+            "stage1_peak_vram_mb": 0.0,
+            "gpu_fallback_triggered": False,
+            "gpu_fallback_reason": None,
+            "stage2_device": f"CPU (TensorFlow {tf.__version__} native Windows)"
+        },
+        "models": {
+            "stage1_yolo_checkpoint": "Bypassed (Single-Cell Mode)",
+            "stage2_cnn_variant": args.cnn_variant,
+            "stage2_cnn_checkpoint": os.path.abspath(args.cnn_model),
+            "cnn_input_shape": [224, 224, 3],
+            "cnn_internal_rescaling": "1.0 / 255.0",
+            "cnn_class_mapping": class_map,
+            "primary_crop_preprocessing_mode": args.crop_mode
+        },
+        "thresholds_and_parameters": {
+            "yolo_confidence_threshold": "N/A (Bypassed)",
+            "yolo_nms_iou_threshold": "N/A (Bypassed)",
+            "deduplication_iou_threshold": "N/A (Bypassed)",
+            "yolo_max_det": "N/A (Bypassed)",
+            "crop_padding_pixels": 0,
+            "min_box_size_pixels": "N/A (Bypassed)",
+            "cnn_parasitized_threshold": thresh
+        },
+        "counts": {
+            "raw_yolo_detections": 0,
+            "valid_candidate_rbc_crops": 1,
+            "cnn_parasitized_rbc_count": par_count_primary,
+            "cnn_uninfected_rbc_count": uninf_count_primary,
+            "cnn_raw_crop_parasitized_count": par_count_raw,
+            "cnn_raw_crop_uninfected_count": 1 - par_count_raw,
+            "cnn_ellipse_masked_parasitized_count": par_count_masked,
+            "cnn_ellipse_masked_uninfected_count": 1 - par_count_masked,
+            "excluded_wbc_detections": 0,
+            "rejected_or_duplicate_boxes": 0
+        },
+        "confidence_statistics": confidence_stats,
+        "parasitemia_estimate": {
+            "applicable": False,
+            "note": "Whole-smear parasitemia is NOT calculated or displayed for a single-cell input. Only the individual cell's classification is reported.",
+            "primary_mode": args.crop_mode,
+            "estimated_parasitemia_percent": None,
+            "calculation_fraction": "N/A (Single-Cell Mode — whole-smear parasitemia not applicable)",
+            "raw_crop_parasitemia_percent": None,
+            "ellipse_masked_parasitemia_percent": None
+        },
+        "Domain_Mismatch_Analysis": {
+            "observation": "Single-cell mode classifies an already-cropped cell directly via Stage 2 CNN without Stage 1 YOLO localization.",
+            "raw_rectangular_crops_parasitized_flagged": par_count_raw,
+            "ellipse_masked_crops_parasitized_flagged": par_count_masked
+        },
+        "processing_time_seconds": {
+            "stage1_yolo_detection_and_cropping": 0.0,
+            "stage2_cnn_classification": stage2_elapsed,
+            "total_pipeline_seconds": stage2_elapsed
+        },
+        "output_files": {}
+    }
+
+    annotated_path = os.path.join(output_dir, f"annotated_{stem}.jpg")
+    contact_sheet_path = os.path.join(output_dir, f"contact_sheet_{stem}.jpg")
+
+    ann_saved = create_annotated_single_cell_image(image_path, single_cell_result, annotated_path)
+    cs_saved = create_contact_sheet(candidates, contact_sheet_path, cols=1, max_items=1)
+
+    summary_json_path = os.path.join(output_dir, f"field_summary_{stem}.json")
+    summary_txt_path = os.path.join(output_dir, f"field_summary_{stem}.txt")
+    pdf_report_path = os.path.join(output_dir, f"SmartCell_Report_{stem}.pdf")
+
+    summary["output_files"] = {
+        "output_directory": output_dir,
+        "annotated_full_image": ann_saved,
+        "contact_sheet_image": cs_saved,
+        "crops_directory": crops_dir,
+        "cell_predictions_csv": csv_path,
+        "rejected_and_excluded_json": rejected_json_path,
+        "field_summary_json": summary_json_path,
+        "field_summary_txt": summary_txt_path,
+        "pdf_report": pdf_report_path
+    }
+
+    pdf_saved = None
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import pdf_report_generator
+        with open(csv_path, "r", encoding="utf-8") as cf_read:
+            csv_rows_for_pdf = list(csv.DictReader(cf_read))
+        with open(rejected_json_path, "r", encoding="utf-8") as rf_read:
+            rej_for_pdf = json.load(rf_read)
+        pdf_saved = pdf_report_generator.generate_pdf_report(
+            output_pdf_path=pdf_report_path,
+            summary_data=summary,
+            cell_predictions=csv_rows_for_pdf,
+            rejected_and_excluded=rej_for_pdf,
+            annotated_image_path=ann_saved,
+            run_id=os.path.basename(output_dir.rstrip("\\/"))
+        )
+        summary["output_files"]["pdf_report"] = pdf_saved
+    except Exception as pdf_err:
+        summary["output_files"]["pdf_report"] = None
+        summary["pdf_generation_warning"] = f"{type(pdf_err).__name__}: {pdf_err}"
+
+    with open(summary_json_path, "w", encoding="utf-8") as jf:
+        json.dump(summary, jf, indent=2)
+
+    txt_lines = [
+        "=" * 78,
+        "SMARTCELL SINGLE-CELL AI CLASSIFICATION REPORT (EXPERIMENTAL)",
+        "=" * 78,
+        "DISCLAIMER: Experimental research prototype only. Not a clinical diagnosis.",
+        "",
+        f"Input Mode:                   single_cell (Direct Stage 2 CNN — Stage 1 YOLO Bypassed)",
+        f"Image Filename:               {img_filename}",
+        f"Image Path:                   {image_path}",
+        f"Original Dimensions:          {img_w} x {img_h} px",
+        f"Stage 1 Detector (YOLOv8n):   Bypassed (Single-Cell Mode)",
+        f"Stage 2 Classifier (CNN):     {os.path.abspath(args.cnn_model)} (Variant: {args.cnn_variant})",
+        f"Stage 2 Hardware Device:      CPU (TensorFlow {tf.__version__} native Windows)",
+        f"Primary Crop Mode:            {args.crop_mode}",
+        "",
+        "-" * 78,
+        "1. SINGLE-CELL CLASSIFICATION RESULT",
+        "-" * 78,
+        f"  Predicted Class (Primary):          {cls_primary}",
+        f"  Prediction Confidence:              {conf_primary * 100.0:.2f}% (Threshold: {thresh})",
+        f"  Parasitized Probability:            {p_primary * 100.0:.2f}% ({p_primary:.6f})",
+        f"  Uninfected Probability:             {(1.0 - p_primary) * 100.0:.2f}% ({1.0 - p_primary:.6f})",
+        f"  [Audit] Raw Crop Prediction:        {cls_raw} (P(Par)={p_raw * 100.0:.2f}%, Conf={conf_raw * 100.0:.2f}%)",
+        f"  [Audit] Ellipse-Masked Prediction:  {cls_mask} (P(Par)={p_mask * 100.0:.2f}%, Conf={conf_mask * 100.0:.2f}%)",
+        f"  Whole-Smear Parasitemia:            N/A (Single-Cell Mode — not applicable)",
+        "",
+        "-" * 78,
+        "2. PROCESSING TIMING & OUTPUT FILES",
+        "-" * 78,
+        f"  Stage 2 (CNN + Reporting) Time:     {stage2_elapsed:.3f} s",
+        f"  PDF Analysis Report:                {pdf_saved}",
+        f"  Annotated Cell Image:               {ann_saved}",
+        f"  Contact Sheet:                      {cs_saved}",
+        f"  Predictions CSV:                    {csv_path}",
+        f"  Summary JSON:                       {summary_json_path}",
+        f"  Summary TXT:                        {summary_txt_path}",
         "=" * 78
     ]
     txt_report = "\n".join(txt_lines) + "\n"
@@ -869,6 +1360,8 @@ def parse_args():
     parser.add_argument("pos_output_dir", nargs="?", default=None, help="Output directory path")
     parser.add_argument("--image", type=str, default=None, help="Path to microscope image")
     parser.add_argument("--output-dir", type=str, default=None, help="Output directory for run artifacts")
+    parser.add_argument("--input-mode", type=str, choices=["full_smear", "single_cell"], default="full_smear",
+                        help="Specimen input mode: 'full_smear' (Stage 1 YOLO + Stage 2 CNN) or 'single_cell' (Direct Stage 2 CNN, bypass YOLO)")
     parser.add_argument("--yolo-weights", type=str, default=DEFAULT_YOLO_WEIGHTS, help="Path to YOLOv8n best.pt")
     parser.add_argument("--yolo-device", type=str, default="0", help="YOLO inference device ('0' for RTX 2050 GPU or 'cpu')")
     parser.add_argument("--cnn-variant", type=str, choices=["original", "finetuned_raw", "finetuned_masked"], default="original",
@@ -886,6 +1379,7 @@ def parse_args():
                         help="Primary CNN input crop mode ('raw' = unmodified rectangular crop; 'masked'/'ellipse_masked' = NIH-matched black corners)")
     parser.add_argument("--stage1-only", action="store_true", help="Internal worker flag: run Stage 1 only")
     parser.add_argument("--stage2-only", action="store_true", help="Internal worker flag: run Stage 2 only")
+    parser.add_argument("--single-cell-worker", action="store_true", help="Internal worker flag: run Single-Cell Stage 2 CNN directly")
     parser.add_argument("--stage1-json", type=str, default=None, help="Path to stage1_detections.json for Stage 2 worker")
     parser.add_argument("--test-zero-detections", action="store_true", help="Simulate zero YOLO detections for edge-case validation")
     parser.add_argument("--inject-test-invalid-boxes", action="store_true", help="Inject synthetic invalid/out-of-bounds/WBC boxes for validation")
@@ -917,6 +1411,7 @@ def build_worker_cmd(python_exe, args, stage_flag, stage1_json_path=None):
         os.path.abspath(__file__),
         "--image", os.path.abspath(args.image),
         "--output-dir", os.path.abspath(args.output_dir),
+        "--input-mode", str(args.input_mode),
         "--yolo-weights", os.path.abspath(args.yolo_weights),
         "--yolo-device", str(args.yolo_device),
         "--cnn-variant", str(args.cnn_variant),
@@ -944,6 +1439,24 @@ def build_worker_cmd(python_exe, args, stage_flag, stage1_json_path=None):
 def main():
     args = parse_args()
 
+    if args.single_cell_worker:
+        run_single_cell_cnn(args)
+        return
+
+    if args.input_mode == "single_cell":
+        print("=" * 78)
+        print("SMARTCELL SINGLE-CELL MODE ORCHESTRATOR (BYPASSING STAGE 1 YOLO)")
+        print("=" * 78)
+        os.makedirs(args.output_dir, exist_ok=True)
+        tf_py = get_python_exe(VENV_TF_PYTHON)
+        # If already inside an environment where TensorFlow is available, run directly
+        if os.path.normcase(os.path.abspath(sys.executable)) == os.path.normcase(os.path.abspath(tf_py)):
+            run_single_cell_cnn(args)
+        else:
+            cmd_sc = build_worker_cmd(tf_py, args, "--single-cell-worker")
+            subprocess.run(cmd_sc, check=True)
+        return
+
     if args.stage1_only:
         run_stage1_yolo(args)
         return
@@ -963,16 +1476,18 @@ def main():
     stem = os.path.splitext(os.path.basename(args.image))[0]
     stage1_json = os.path.join(args.output_dir, f"stage1_detections_{stem}.json")
 
-    yolo_py = VENV_YOLO_CPU_PYTHON if str(args.yolo_device).lower() == "cpu" else VENV_YOLO_PYTHON
+    yolo_cpu_py = get_python_exe(VENV_YOLO_CPU_PYTHON)
+    yolo_py = yolo_cpu_py if str(args.yolo_device).lower() == "cpu" else get_python_exe(VENV_YOLO_PYTHON)
+    tf_py = get_python_exe(VENV_TF_PYTHON)
 
-    # Dispatch Stage 1 to venv_yolo_gpu (or venv_yolo fallback)
+    # Dispatch Stage 1 to venv_yolo_gpu (or fallback to sys.executable)
     print(f"[1/2] Dispatching Stage 1 (YOLOv8n Detection & Native Cropping) to: {yolo_py}")
     cmd_s1 = build_worker_cmd(yolo_py, args, "--stage1-only")
     subprocess.run(cmd_s1, check=True)
 
-    # Dispatch Stage 2 to venv (TensorFlow)
-    print(f"[2/2] Dispatching Stage 2 (CNN Classification & Reporting) to: {VENV_TF_PYTHON}")
-    cmd_s2 = build_worker_cmd(VENV_TF_PYTHON, args, "--stage2-only", stage1_json_path=stage1_json)
+    # Dispatch Stage 2 to venv (TensorFlow) or fallback to sys.executable
+    print(f"[2/2] Dispatching Stage 2 (CNN Classification & Reporting) to: {tf_py}")
+    cmd_s2 = build_worker_cmd(tf_py, args, "--stage2-only", stage1_json_path=stage1_json)
     subprocess.run(cmd_s2, check=True)
 
 

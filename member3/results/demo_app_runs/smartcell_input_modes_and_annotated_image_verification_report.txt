@@ -1,0 +1,26 @@
+============================================================================================
+SMARTCELL INPUT MODES & ANNOTATED IMAGE FIX — AUTOMATED VERIFICATION REPORT
+============================================================================================
+Timestamp:                2026-10-13T09:18:38
+Execution Environment:    Automated HTTP & Pipeline Regression Suite (No physical USB microscope attached)
+Test Server URL:          http://127.0.0.1:8521
+All Checks Passed:        True
+
+ROOT CAUSE OF PREVIOUSLY BROKEN ANNOTATED IMAGE (C100P61ThinF_IMG_20150918_144104_cell_162.png):
+  1. Domain/Mode Mismatch: The 142x148 px input is a pre-segmented single-cell RBC patch on a black
+     background, not a full blood-smear microscope field. Stage 1 YOLOv8n detected only 1 tiny 6x5 px
+     artifact box (< 16 px min_box_size), leaving 0 valid RBC crops.
+  2. Banner Occlusion & Upscaling Bug: create_annotated_full_image() drew a hardcoded 4K dark rectangle
+     cv2.rectangle(img, (20, 20), (2450, 210), (20, 20, 20), -1) and fontScale=1.35 header text directly
+     onto the 142x148 image—covering pixels (20,20)..(142,148) with solid black and clipped 'SMAR' text—
+     and then unconditionally upscaled the occluded image 13.5x to 1920x2001 px before PDF embedding.
+
+REGRESSION TEST RESULTS:
+  1. Full-Smear Mode (IMG_20150819_133447.jpg):           PASSED (195 valid RBCs, 74 Par, 37.95%, 1920x1080 PDF image)
+  2. Single-Cell Mode (cell_162.png, 142x148 px):         PASSED (Parasitized, 99.92% conf, native 142x148 in PDF)
+  3. Small Image in Full-Smear Mode (No silent switch):   PASSED (Warned clearly, native 142x148 preserved, 'No reliable result')
+  4. Low-Res Warning & Blank/Black/Corrupted Rejection:   PASSED (320x240 warned & not upscaled; black/blank/corrupt HTTP 400)
+  5. Zero Valid Detections Guardrail:                     PASSED ('No reliable result is available for this image.', no 0.00%)
+  6. Source vs. PDF-Embedded Image Pixel Comparison:      PASSED (Corr: smear=0.98433, cell=0.99957)
+  7. PDF Download & Technical Exports (CSV/JSON/TXT/JPG): PASSED (All HTTP 200 across full_smear and single_cell modes)
+============================================================================================

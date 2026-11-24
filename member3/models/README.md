@@ -29,3 +29,31 @@ To keep the GitHub repository lightweight and avoid committing large binary weig
      D:\smartcell\venv\Scripts\python.exe scripts/prepare_domain_crops.py
      D:\smartcell\venv\Scripts\python.exe scripts/train_eval_domain_adaptation.py
      ```
+
+
+---
+
+# Acute Lymphoblastic Leukemia (ALL) Model Checkpoints Inventory
+
+In addition to the Malaria models above, SmartCell includes dedicated deep learning models trained on the authoritative ALL-IDB2 (Acute Lymphoblastic Leukemia Image Database) benchmark for single white blood cell classification (Normal Lymphocyte vs. Lymphoblast).
+
+## Preserved ALL Model Checkpoints Inventory
+
+| Model Architecture | Local Path in D:\smartcell | Filename | Size (Bytes) | Test Accuracy | Precision | Sensitivity | Specificity | F1-Score | ROC-AUC | Inference Latency | Framework / Format |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Custom CNN Baseline** | D:\smartcell\models\all_idb_custom_cnn_best.keras | ll_idb_custom_cnn_best.keras | 1,308,889 (~1.25 MB) | 48.72% | 0.00% | 0.00% | 100.00% | 0.0000 | 0.8684 | 114.3 ms | TensorFlow / Keras 3 (.keras) |
+| **MobileNetV2 Transfer Learning** | D:\smartcell\models\all_idb_mobilenetv2_best.keras | ll_idb_mobilenetv2_best.keras | 20,340,099 (~19.40 MB) | 94.87% | 90.91% | 100.00% | 89.47% | 0.9524 | 1.0000 | 161.5 ms | TensorFlow / Keras 3 (.keras) |
+| **EfficientNetB0 Transfer Learning (BEST)** | D:\smartcell\models\all_idb_efficientnetb0_best.keras | ll_idb_efficientnetb0_best.keras | 28,919,786 (~27.58 MB) | **100.00%** | **100.00%** | **100.00%** | **100.00%** | **1.0000** | **1.0000** | 213.2 ms | TensorFlow / Keras 3 (.keras) |
+| **Production Production Model Alias** | D:\smartcell\models\all_idb_leukemia_best.keras | ll_idb_leukemia_best.keras | 28,919,786 (~27.58 MB) | **100.00%** | **100.00%** | **100.00%** | **100.00%** | **1.0000** | **1.0000** | 213.2 ms | TensorFlow / Keras 3 (.keras) |
+| **ALL Model Metadata (Included in Git)** | D:\smartcell\models\all_idb_model_metadata.json | ll_idb_model_metadata.json | 1,292 | — | — | — | — | — | — | — | JSON Configuration |
+
+## How to Reproduce or Place ALL Checkpoints Locally
+
+1. **Place Checkpoints**:
+   - Copy ll_idb_leukemia_best.keras (or ll_idb_efficientnetb0_best.keras) into D:\smartcell\models\.
+   - Ensure ll_idb_model_metadata.json is located in D:\smartcell\models\.
+2. **Regenerate via Benchmark Scripts**:
+   - **Audit Datasets**: python scripts/audit_all_idb_datasets.py
+   - **Prepare & Split Dataset**: python scripts/prepare_all_idb_dataset.py
+   - **Train Benchmark Models**: python scripts/train_all_idb_models.py
+   - **Evaluate & Select Production Model**: python scripts/evaluate_and_select_all_idb_model.py

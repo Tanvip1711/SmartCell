@@ -1,0 +1,77 @@
+================================================================================
+SMARTCELL - ALL_IDB1 & ALL_IDB2 DATASET AUDIT REPORT
+Phase 1: Pre-Training Dataset Verification & Audit
+Generated: 2026-11-21T22:30:00+05:30
+================================================================================
+
+1. DATASET OVERVIEW & TOTAL IMAGES
+--------------------------------------------------------------------------------
+  • ALL_IDB1 Total Images: 108 files (Full-field microscopic images)
+  • ALL_IDB2 Total Images: 260 files (Cropped single-cell images)
+
+2. IMAGE FORMATS, RESOLUTIONS, AND INTEGRITY
+--------------------------------------------------------------------------------
+  ALL_IDB1:
+    - File format: {'.jpg': 108}
+    - Resolutions: {'1712x1368': 33, '2592x1944': 74, '1226x652': 1}
+    - Channels: 3-channel RGB
+    - Corrupted files: 0
+  ALL_IDB2:
+    - File format: {'.tif': 260}
+    - Resolutions: {'257x257': 250, '257x253': 2, '257x256': 1, '257x235': 1, '257x232': 1, '257x220': 1, '193x257': 1, '196x257': 1, '257x214': 1, '232x257': 1}
+    - Channels: 3-channel RGB
+    - Corrupted files: 0
+
+3. CLASS NAMES, LABELS, AND DISTRIBUTION
+--------------------------------------------------------------------------------
+  ALL_IDB1 (Slide-level):
+    - Class 0 (Healthy / No blast): 59 images (54.63%)
+    - Class 1 (ALL Patient / Blast present): 49 images (45.37%)
+    - Centroids annotated in Class 1: 510 blast cell coordinates
+  ALL_IDB2 (Cell-level):
+    - Class 0 (Normal lymphocyte / Healthy cell): 130 cells (50.00%)
+    - Class 1 (Lymphoblast / ALL leukemia cell): 130 cells (50.00%)
+    - Perfectly balanced dataset (1:1 ratio)
+
+4. LABEL FORMATS AND SOURCES
+--------------------------------------------------------------------------------
+  • Labels are encoded directly in filenames: 'ImXXX_Y.ext'
+    - XXX: 3-digit progressive integer counter
+    - Y: Ground-truth binary class label (0 or 1)
+  • Authoritative source: Official dataset readme files by Fabio Scotti (Univ. of Milan):
+    - ALL_IDB1 readme: Y=0 healthy individuals (no blasts), Y=1 ALL patients (blasts present).
+    - ALL_IDB2 readme: Y=0 centered cell is non-blast (healthy), Y=1 centered cell is blast (ALL).
+  • Accompanying files: ALL_IDB1 includes .xyc text files giving (X, Y) pixel centroids.
+
+5. PATIENT IDENTIFIERS & GROUPING
+--------------------------------------------------------------------------------
+  • Explicit Patient IDs: NOT AVAILABLE in filenames, directories, or metadata files.
+  • Sequential index XXX is an arbitrary chronological image counter, not a patient identifier.
+  • Splitting requirement: Stratified train/val/test splitting by class with fixed seed (42).
+  • Limitation noted: Patient-level clustering cannot be verified due to dataset anonymization.
+
+6. DUPLICATE AND OVERLAP ANALYSIS
+--------------------------------------------------------------------------------
+  • Internal duplicates detected via SHA-256:
+    - ALL_IDB1: Im093_0.jpg and Im108_0.jpg are IDENTICAL (duplicate pair)
+    - ALL_IDB2: Im223_0.tif and Im257_0.tif are IDENTICAL (duplicate pair)
+  • Cross-dataset relationship:
+    - ALL_IDB2 single-cell images are CROPS extracted directly from ALL_IDB1 frames!
+    - Verified via normalized cross-correlation template matching (100% exact match).
+    - CRITICAL RULE: ALL_IDB1 and ALL_IDB2 must NOT be combined into one dataset.
+      ALL_IDB2 is the optimal benchmark for cell-level classification.
+
+7. CLASSIFICATION VS SEGMENTATION
+--------------------------------------------------------------------------------
+  • Neither dataset is a segmentation mask dataset (no polygon/binary masks).
+  • ALL_IDB1 is a slide-level binary classification & blast point-detection dataset.
+  • ALL_IDB2 is a single-cell binary classification dataset.
+
+8. ARTIFACTS AND VISUALIZATIONS GENERATED
+--------------------------------------------------------------------------------
+  • JSON Audit Report: D:\smartcell\results\metrics\all_idb_dataset_audit_report.json
+  • TXT Audit Report: D:\smartcell\results\metrics\all_idb_dataset_audit_report.txt
+  • ALL_IDB1 Samples: D:\smartcell\results\all_idb\audit_samples_all_idb1.png
+  • ALL_IDB2 Samples: D:\smartcell\results\all_idb\audit_samples_all_idb2.png
+  • Class Distribution Chart: D:\smartcell\results\all_idb\audit_dataset_distribution.png
+================================================================================

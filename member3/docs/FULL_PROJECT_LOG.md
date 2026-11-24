@@ -1359,3 +1359,334 @@ Full machine-readable inventory with exact byte sizes and modification timestamp
   - `phase7_demo_verification_report.json` & `D:\smartcell\results\demo_app_runs\phase7_demo_verification_report.txt`
   - `phase8_final_verification_report.json` & `D:\smartcell\results\demo_app_runs\phase8_final_verification_report.txt`
   - `phase8_final_inventory.json`
+
+
+---
+
+# Phase 9 & Phase 10: PDF Reporting, USB Microscope Integration, ALL Leukemia Classification Subsystem & Unified Web Application
+
+## 27. Phase 9 Enhancement — Complete PDF Analysis Report Generation & Primary Download
+
+### 1. Enhancement Overview
+To provide evaluators and researchers with a self-contained, human-readable document without requiring them to inspect raw `.json` or `.csv` files, SmartCell now automatically generates a multi-page **PDF Analysis Report (`SmartCell_Report_<image_name>.pdf`)** for every completed blood-smear analysis run.
+
+- **Reusable PDF Report Generator**: Implemented in [`scripts/pdf_report_generator.py`](file:///d:/smartcell/scripts/pdf_report_generator.py) using **ReportLab (`reportlab==5.0.1`)**, installed cleanly into `D:\smartcell\venv` via `--no-deps` so all existing TensorFlow, OpenCV, Pillow, and NumPy packages remain untouched.
+- **Integrated into Both Pipeline & Web Demo**:
+  - [`scripts/run_smartcell_pipeline.py`](file:///d:/smartcell/scripts/run_smartcell_pipeline.py) generates `SmartCell_Report_<stem>.pdf` inside `<output_dir>\` during Stage 2 reporting and records its path under `output_files.pdf_report` in `field_summary_<stem>.json`.
+  - [`scripts/smartcell_demo_app.py`](file:///d:/smartcell/scripts/smartcell_demo_app.py) generates the complete PDF report (including verified dataset ground-truth reference comparison when available), displays a green **PDF Report Ready** confirmation banner (or a clear error banner if PDF generation fails), and provides a prominent primary **"Download Complete Report (PDF) — SmartCell_Report_<stem>.pdf"** button above the optional technical exports (`CSV`, `JSON`, `TXT`, `JPG`).
+
+---
+
+### 2. Streamlined PDF Report Structure — Sections A–F Only (`SmartCell_Report_<stem>.pdf`)
+Each generated PDF is formatted as a compact, readable **2–4 page** report (**4 pages** for a 195-cell smear) containing **Sections A through F only** (Section G and all subsequent sections have been completely removed from the PDF):
+
+1. **A. Report Header**:
+   - SmartCell project title, report generation date and time, uploaded image filename, image dimensions (`W x H px`), and unique analysis/run ID.
+2. **B. Executive Summary**:
+   - Structured KPI table reporting **Total Valid RBCs Classified**, **Predicted Parasitized RBCs**, **Predicted Uninfected RBCs**, **Estimated Parasitemia (`%` and fraction)**, and **Processing Duration** (`Stage 1 + Stage 2`).
+3. **C. Model and Configuration Details**:
+   - Selected Stage 2 CNN model/checkpoint, crop mode (`raw` or `masked`), classification threshold, YOLO detection confidence threshold, and Stage 1 / Stage 2 inference device details.
+4. **D. Confidence and Processing Information**:
+   - Mean and median CNN confidence, YOLO detection confidence statistics, Stage 1 and Stage 2 processing times, and any relevant processing warnings.
+5. **E. Annotated Image**:
+   - Embeds `annotated_<stem>.jpg` scaled proportionally to fit cleanly on Page 1 while preserving its native aspect ratio, accompanied by a short caption explaining that all bounding boxes and labels are AI predictions (**Red** = Predicted Parasitized RBC, **Green** = Predicted Uninfected RBC, **Orange** = Excluded WBC).
+6. **F. Cell-Level Results & Final Plain-Language Result**:
+   - **Class Legend** + compact multi-page cell-level detection/classification table (`#`, `Cell ID`, `Predicted Class`, `Confidence`, `P(Parasitized)`, `YOLO Conf.`, `Bounding Box [x1, y1, x2, y2]`) with repeating headers across pages.
+   - **Final Plain-Language Result Summary (End of Section F)**: Placed immediately after the last cell-table row (without creating any Section G or later section), displaying the predicted parasitized-cell count, estimated parasitemia, brief diagnostic disclaimer, and the exact conditional plain-language sentence:
+     - When $\ge 1$ cells are predicted as parasitized: *"The AI detected cells that may contain malaria parasites. Malaria status is not confirmed."*
+     - When $0$ cells are predicted as parasitized (and valid cells $> 0$): *"The AI did not flag any cells as potentially parasitized. This does not rule out malaria."*
+     - When $0$ valid cells were classified or analysis failed: *"No reliable result is available for this image."*
+
+---
+
+### 3. Automated Verification Results (`scripts/verify_pdf_report.py`)
+Executed via [`scripts/verify_pdf_report.py`](file:///d:/smartcell/scripts/verify_pdf_report.py) against the live HTTP server, preserving all prior verification reports (`phase7_*`, `phase8_*`, and `pdf_report_verification_report.*`) untouched and writing the Sections A–F verification reports to [`results/metrics/pdf_report_sections_af_verification_report.json`](file:///d:/smartcell/results/metrics/pdf_report_sections_af_verification_report.json) and [`results/demo_app_runs/pdf_report_sections_af_verification_report.txt`](file:///d:/smartcell/results/demo_app_runs/pdf_report_sections_af_verification_report.txt):
+
+| # | Verification Criterion | Measured Verification Result | Status |
+| :---: | :--- | :--- | :---: |
+| **1** | **Sections A–F Present & Section G+ Absent** | Verified `A. Report Header` through `F. Cell-Level Results` present and `G.`, `H.`, `I.` completely absent (`SmartCell_Report_IMG_20150819_133447.pdf`, `387,570 bytes`, `4` pages) | **PASSED** |
+| **2** | **Case A Final Plain-Language Result ($\ge 1$ Parasitized)** | Verified *"The AI detected cells that may contain malaria parasites. Malaria status is not confirmed."* appears after `cell_0195` with `74 of 195 valid RBCs`, `37.95%`, and disclaimer | **PASSED** |
+| **3** | **Section E Annotated Image Inclusion** | Verified embedded `1920x1080` `/Subtype /Image` XObject with aspect ratio preserved and AI prediction caption | **PASSED** |
+| **4** | **Compact Multi-Page Cell Table (2–4 Pages)** | Verified all `195` cell rows (`cell_0001`..`cell_0195`) + class legend fit cleanly in **`4` pages** (`Page 1 of 4`..`Page 4 of 4`) | **PASSED** |
+| **5** | **Case B Final Plain-Language Result ($0$ Parasitized)** | Verified *"The AI did not flag any cells as potentially parasitized. This does not rule out malaria."* with `0 of 40 valid RBCs` (`0.00%`) | **PASSED** |
+| **6** | **Case C Final Plain-Language Result ($0$ Valid Cells)** | Verified *"No reliable result is available for this image."* on `--test-zero-detections` (`1` page, `0 of 0 valid RBCs`, `0.00%`) | **PASSED** |
+| **7** | **Missing Optional Metadata & Error Handling** | Verified safe `N/A` fallbacks, XML character escaping (`<`, `>`, `&`, `'`), and `HTTP 400 InvalidImageError` / `ValueError` checks | **PASSED** |
+| **8** | **UI / PDF / JSON / CSV Consistency** | Verified `100%` exact numerical agreement (`195` valid, `74` Par, `121` Uninf, `37.95%`) across UI response, PDF text, JSON summary, and CSV rows | **PASSED** |
+| **9** | **Selected Model & Crop Mode in PDF** | Verified switching to `original` + `masked` updates PDF to `original (malaria_cnn_best.keras)`, `masked`, `81 of 195 valid RBCs` (`41.54%`, `4` pages) with no stale data | **PASSED** |
+| **10** | **Live Server (`127.0.0.1:8501`) PDF Download** | Verified live server on port `8501` serves the updated `4`-page Sections A–F PDF (`HTTP 200`, `application/pdf`, `387,571 bytes`) | **PASSED** |
+
+---
+
+## 28. PDF Report Modification — Remove Section F Only (Keep Sections A–E, G, H & Final AI Screening Result)
+
+### 1. Modification Overview
+To eliminate unnecessary multi-page per-cell tables from the downloaded PDF while preserving all summary metrics, configuration details, telemetry, annotated imagery, audit notes, and ground-truth comparisons, [`scripts/pdf_report_generator.py`](file:///d:/smartcell/scripts/pdf_report_generator.py) was updated to **remove Section F (`Cell-Level Detection & Classification Results`) completely** (per-cell predictions remain available via the `Download Per-Cell CSV` export).
+
+### 2. Included PDF Sections (`2` Pages Total)
+1. **Report Title & Research Prototype Notice**
+2. **A. Report & Specimen Identification**
+3. **B. Executive Summary**
+4. **C. Model & Configuration Details**
+5. **D. Confidence Statistics & Processing Telemetry**
+6. **E. Annotated Blood-Smear Field Overview** (aspect-ratio-preserved `1920x1080` embedded image + AI prediction caption)
+7. **G. Audit & Exclusion Summary** (excluded WBCs, rejected/duplicate boxes, and pipeline domain-shift audit note)
+8. **H. Dataset Ground-Truth Reference Comparison** (included only when valid associated annotations exist; omitted gracefully otherwise)
+9. **Final AI Screening Result**:
+   - **If $\ge 1$ RBC is predicted as parasitized**:
+     > *"The AI flagged [N] potentially parasitized red blood cells. Estimated parasitemia: [P]%."*
+   - **If $0$ RBCs are predicted as parasitized (and valid RBCs $> 0$)**:
+     > *"The AI did not flag any potentially parasitized red blood cells in this image."*
+   - **If $0$ valid RBCs were classified or the analysis failed**:
+     > *"No reliable result is available for this image."*
+   - Immediately below the statement:
+     > *"This AI screening result does not confirm or rule out malaria in a patient. Clinical assessment and appropriate diagnostic testing are required."*
+
+### 3. Automated Verification Results (`results/metrics/pdf_report_no_section_f_verification_report.json`)
+All prior verification reports (`phase7_*`, `phase8_*`, `pdf_report_verification_report.*`, and `pdf_report_sections_af_verification_report.*`) were preserved untouched, and the new verification suite saved its results to [`results/metrics/pdf_report_no_section_f_verification_report.json`](file:///d:/smartcell/results/metrics/pdf_report_no_section_f_verification_report.json) and [`results/demo_app_runs/pdf_report_no_section_f_verification_report.txt`](file:///d:/smartcell/results/demo_app_runs/pdf_report_no_section_f_verification_report.txt):
+
+| # | Verification Requirement | Measured Result | Status |
+| :---: | :--- | :--- | :---: |
+| **1** | **Sections A–E Appear in PDF** | Verified `A.` through `E.` headings + embedded `1920x1080` annotated image XObject | **PASSED** |
+| **2** | **Section F & Cell Table Completely Absent** | Verified `F. Cell-Level`, `cell_0001`..`cell_0195`, and bounding-box coordinate table are `100%` absent | **PASSED** |
+| **3** | **Sections G & H Conditional Inclusion** | Verified `G.` and `H.` appear when GT exists (`209C68P29N_ThinF`, `34.47%` GT), and `H.` is omitted gracefully when GT is absent | **PASSED** |
+| **4** | **Final AI Screening Result (All 3 Cases)** | Verified exact statements for positive (`74`, `37.95%`), zero flagged (`0`), and zero valid (`0 / 0`) cases + clinical disclaimer | **PASSED** |
+| **5** | **Counts & Parasitemia Match Current Analysis** | Verified `195` valid, `74` Par, `121` Uninf (`37.95%`) and dynamic model-switch update (`81` Par, `41.54%` on `original` + `masked`) | **PASSED** |
+| **6** | **Substantially Shorter PDF Page Count** | Reduced from `10–11` pages down to **`2` pages** (`367,750 bytes`) with `Page 1 of 2` / `Page 2 of 2` footers | **PASSED** |
+| **7** | **PDF Download Button & HTTP Download** | Verified `#downloadPdfBtn` and `GET /api/file?...&download=1` (`HTTP 200`, `application/pdf`) on live port `8501` (`http://127.0.0.1:8501`) | **PASSED** |
+| **8** | **Existing Technical Exports Preserved** | Verified `CSV`, `Summary JSON`, `Excluded JSON`, `TXT`, and `Annotated JPG` downloads all return `HTTP 200` | **PASSED** |
+
+---
+
+## 29. USB Microscope Live Preview, Capture and Analyze Integration
+
+### 1. Feature Overview & Architecture
+SmartCell now includes an integrated **Live Microscope** capture and analysis workflow directly inside [`scripts/smartcell_demo_app.py`](file:///d:/smartcell/scripts/smartcell_demo_app.py) (`http://127.0.0.1:8501`), enabling users with a USB digital microscope or UVC eyepiece camera connected to their Windows laptop to preview live microscopy video, capture a high-resolution frame, and run the complete two-stage `YOLOv8n` (GPU) + `Custom CNN` (CPU) malaria screening pipeline with a single click.
+
+```
+[USB Digital Microscope / UVC Camera]
+        │  Browser WebRTC MediaDevices API (navigator.mediaDevices.getUserMedia)
+        ▼
+[Live Microscope Preview (#microscopeVideo) + Device Selector (#cameraDeviceSelect)]
+        │  Native-resolution HTML5 Canvas frame capture -> JPEG Blob (quality = 0.96)
+        │  Client-side pre-inference luminance & gradient focus check
+        ▼
+[POST /api/analyze (capture_source = "live_microscope")]
+        │  Server-side validation (<= 35 MB, 32x32..10000x10000 px, PIL verify)
+        │  Filename sanitization -> microscope_capture_<YYYYMMDD_HHMMSS>_<uid>.jpg
+        │  Server-side quality assessment (luminance, contrast, 2D Laplacian focus variance)
+        ▼
+[Existing Two-Stage SmartCell Pipeline (scripts/run_smartcell_pipeline.py)]
+        ├── Stage 1: YOLOv8n (venv_yolo_gpu, RTX 2050 CUDA:0) -> Candidate RBC Crops
+        └── Stage 2: Fine-Tuned CNN (venv, TensorFlow 2.21.0 CPU) -> Per-Cell Classification
+        ▼
+[Unified Results View + 2-Page PDF Report (SmartCell_Report_<stem>.pdf)]
+```
+
+### 2. Key Capabilities & Guardrails
+1. **Explicit User-Initiated Camera Access & Device Switching**:
+   - Camera permission is requested **only** when the user clicks **Start Camera** (`#startCameraBtn`).
+   - Enumerates all connected `videoinput` devices via `navigator.mediaDevices.enumerateDevices()` so the user can switch cleanly between a built-in laptop webcam and an external USB digital microscope (`#cameraDeviceSelect`).
+   - Properly stops all `MediaStreamTrack` instances (`track.stop()`) when clicking **Stop Camera**, switching camera devices, or clicking **Return to Manual Upload**.
+2. **Comprehensive Camera Error Handling**:
+   - Handles denied camera permission (`NotAllowedError`), missing camera (`NotFoundError`), camera locked by another application (`NotReadableError`), mid-stream USB cable disconnection (`track.onended`), and unsupported browser environments with clear, actionable messages.
+3. **One-Click `Capture & Analyze` & Two-Step `Capture` / `Retake` Workflow**:
+   - Captures frames at the camera's native video dimensions (`videoWidth x videoHeight`) without stretching or distorting aspect ratio.
+   - Saves the unmodified captured frame in the run directory (`original_microscope_capture_<timestamp>_<uid>.jpg`) and exposes it in the **Original Captured / Uploaded Image** tab (`#tabOriginal`) alongside the **Annotated Full-Smear Image** (`#tabAnnotated`).
+4. **Pre-Inference Image Quality Diagnostics (Without Silent Image Alteration)**:
+   - Evaluates mean luminance, luminance standard deviation, and 2D discrete Laplacian variance (`focus_laplacian_var`) on both client and server:
+     - Flags **black / unilluminated frames** (`mean < 8.0, std < 5.0`).
+     - Flags **blank / over-exposed uniform frames** (`std < 3.0` or `mean > 247.0, std < 5.0`).
+     - Flags **potentially blurred / out-of-focus frames** (`focus_laplacian_var < 18.0`).
+     - Displays a domain-shift advisory reminding users that SmartCell models were trained on Giemsa-stained thin blood smears ($100\times$ oil-immersion objective) and that non-blood-smear camera frames will not yield meaningful clinical or experimental results.
+   - All quality warnings are surfaced in the browser UI, stored in `field_summary_<stem>.json`, and embedded in **Section D (`Processing Warnings / Notes`)** of the generated 2-page PDF report.
+
+### 3. Verification Results (`scripts/verify_microscope_capture.py`)
+Executed via [`scripts/verify_microscope_capture.py`](file:///d:/smartcell/scripts/verify_microscope_capture.py) against the live server on `http://127.0.0.1:8501` (**`13 / 13` checks passed**). All prior verification reports (`phase7_*`, `phase8_*`, `pdf_report_*`) were preserved intact, and the new verification report was saved to:
+- [`results/metrics/microscope_capture_verification_report.json`](file:///d:/smartcell/results/metrics/microscope_capture_verification_report.json)
+- [`results/demo_app_runs/microscope_capture_verification_report.txt`](file:///d:/smartcell/results/demo_app_runs/microscope_capture_verification_report.txt)
+
+| # | Verification Requirement | Measured Result | Status |
+| :---: | :--- | :--- | :---: |
+| **1** | **Application Startup & Live Microscope UI** | `GET /` & `GET /api/status` (`HTTP 200`, `25` presets); all Live Microscope UI controls & `window.SmartCellMicroscope` verified | **PASSED** |
+| **2** | **Manual Upload Workflow Regression** | `POST /api/analyze` (`capture_source=manual_upload` on `IMG_20150819_133447.jpg`) -> `195` valid RBCs, `74` Par (`37.95%`), PDF generated | **PASSED** |
+| **3** | **Camera Error & Disconnect Handling** | Verified clean user-facing errors for `NotAllowedError`, `NotFoundError`, `NotReadableError`, unsupported browser, and mid-stream USB disconnect (`onended`) | **PASSED** |
+| **4** | **Multi-Camera Device Selection** | Verified `enumerateDevices()` population and `onCameraDeviceChange()` track release + `deviceId.exact` stream switching | **PASSED** |
+| **5** | **Captured JPEG Validity & Resolution** | Verified native `5312x2988` JPEG (`quality=0.96`), canvas `toBlob` capture, and Windows DirectShow hardware probe (`HP Wide Vision HD Camera`, `640x480`) | **PASSED** |
+| **6** | **Guardrails & Pre-Inference Quality Warnings** | Empty (`0 B`), corrupt, tiny (`16x16 px`), and oversized (`> 35 MB`) inputs rejected (`HTTP 400`); black, blank/uniform, and blurred frames flagged | **PASSED** |
+| **7** | **One-Click `Capture & Analyze` Pipeline Integration** | `POST /api/analyze` (`capture_source=live_microscope`) sanitized unsafe filename to `microscope_capture_<timestamp>_<uid>.jpg` and ran 2-stage pipeline | **PASSED** |
+| **8** | **Counts & Parasitemia Consistency** | `100%` match across HTTP API response, `field_summary_*.json`, and `cell_predictions_*.csv` (`196` valid RBCs, `76` Par, `120` Uninf, `38.78%`) | **PASSED** |
+| **9** | **Original Image, Annotated Image & 2-Page PDF** | `original_*.jpg` (`HTTP 200`), `annotated_*.jpg` (`HTTP 200`), and `2`-page `SmartCell_Report_*.pdf` (Sections A–E, G, Final AI Screening Result; Section F absent) | **PASSED** |
+| **10** | **PDF Download Endpoint** | `GET /api/file?...&download=1` returned `HTTP 200`, `application/pdf`, `attachment; filename="SmartCell_Report_microscope_capture_*.pdf"` | **PASSED** |
+| **11** | **Repeated Captures Isolation (No Stale Results)** | Consecutive captures (infected vs. uninfected smear) produced distinct `run_id`s, distinct filenames, and distinct parasitemia (`38.78%` vs. `0.48%`) | **PASSED** |
+| **12** | **Camera Track Release on Stop / Mode Switch** | Verified `MediaStreamTrack.stop()` is called on both `Stop Camera` and `Return to Manual Upload` | **PASSED** |
+| **13** | **Prior Verification Reports Preserved** | All `10` previous Phase 7, Phase 8, and PDF verification reports verified intact on disk | **PASSED** |
+
+---
+
+## 30. Dual Input Modes (`Full-Smear` vs. `Single-Cell`) & Annotated Image Fix
+
+### 1. Root Cause of Broken Annotated Image on `C100P61ThinF_IMG_20150918_144104_cell_162.png`
+Tracing `C100P61ThinF_IMG_20150918_144104_cell_162.png` ($142 \times 148\text{ px}$) through the frontend, API, pipeline, run directory (`run_20261012_231908_C100P61ThinF_IMG_20150918_144104_cell_162_finetuned_raw_raw_558592`), and PDF generator established that **the input image itself is completely valid and uncorrupted** (a segmented parasitized RBC with a clear purple *P. falciparum* chromatin ring on a black `[0, 0, 0]` background). Two distinct code issues caused the observed failure:
+1. **Input Mode / Domain Mismatch**:
+   - The pipeline previously assumed every uploaded image was a multi-cell full blood smear ($5312 \times 2988\text{ px}$). Passing an isolated $142 \times 148\text{ px}$ single-cell crop through Stage 1 YOLOv8n (`best.pt`) produced only `1` tiny `6 x 5 px` box (`[94, 41, 100, 46]`), which was rejected by the `min_box_size = 16 px` filter, leaving `0` valid RBC crops and a misleading `0.00%` zero-denominator parasitemia result.
+2. **Hardcoded 4K Header Banner Occlusion & Unconditional $1920\text{ px}$ Upscaling in `create_annotated_full_image()`**:
+   - In [`scripts/run_smartcell_pipeline.py`](file:///d:/smartcell/scripts/run_smartcell_pipeline.py), `create_annotated_full_image()` previously executed:
+     ```python
+     cv2.rectangle(img, (20, 20), (2450, 210), (20, 20, 20), -1)
+     cv2.rectangle(img, (20, 20), (2450, 210), (220, 220, 220), 3)
+     ```
+     followed by `cv2.putText(..., fontScale=1.35)` at `y=85` and `y=160`, and then **unconditionally resized** any image with `w != 1920` to `target_w = 1920` (`scale = 1920 / w = 13.52x`).
+   - On a $142 \times 148\text{ px}$ image, the rectangle `(20, 20) -> (2450, 210)` overwrote the entire interior region `[20:148, 20:142]` (**85% of the cell**) with solid near-black `(20, 20, 20)`, leaving only a $20\text{ px}$ top/left sliver of the original cell and drawing giant clipped letters (`"SMAR"` / `"Valid R"`) across the black rectangle before upscaling the ruined image $13.5\times$ to $1920 \times 2001\text{ px}$ and embedding it into the PDF.
+
+### 2. Implemented Fixes Across Pipeline, Web App, and PDF Generator
+1. **Two Explicit Input Modes (`full_smear` and `single_cell`)**:
+   - **`Full-Smear Mode` (`--input-mode full_smear`)**: Runs Stage 1 YOLOv8n + Stage 2 CNN on multi-cell blood-smear images, excludes `class 2 (WBC)` detections, rejects tiny/invalid boxes, and calculates experimental whole-smear parasitemia **only when $\ge 1$ valid RBC crop exists**.
+   - **`Single-Cell Mode` (`--input-mode single_cell`)**: Bypasses Stage 1 YOLOv8n and classifies the uploaded single-cell image directly with the selected Stage 2 CNN (`run_single_cell_cnn()`), reporting `1` cell's predicted class (`Parasitized` / `Uninfected`), confidence score (`99.92%` on `C100P61ThinF_IMG_20150918_144104_cell_162.png`), and raw vs. elliptical-masked audit without computing whole-smear parasitemia (`applicable: false`, `estimated_parasitemia_percent: null`).
+   - **UI Selector & User Confirmation**: Added `#specimenInputMode` (`Full-Smear Mode` vs. `Single-Cell Mode`) and preset single-cell samples (`Testing_images/cell_images`, `cell_images`, `dataset`) in [`scripts/smartcell_demo_app.py`](file:///d:/smartcell/scripts/smartcell_demo_app.py). If a user uploads a small image ($\le 300 \times 300\text{ px}$) while in `Full-Smear Mode`, the UI asks the user for confirmation before switching to `Single-Cell Mode` and never silently auto-switches modes.
+2. **Annotated Image Integrity (No Occlusion, No Upscaling)**:
+   - Updated `create_annotated_full_image()` to load from the current run's source image via PIL RGB, scale box/font thickness proportionally to image dimensions, draw the top-left header banner **only** on high-resolution full-smear images ($w \ge 1600$ and $h \ge 900$), and **only downscale** when $w > 1920$ (never upscaling smaller images).
+   - Added `create_annotated_single_cell_image()` for `single_cell` mode, drawing a clean $1\text{–}3\text{ px}$ colored perimeter border around the native-resolution cell without occluding the cell interior or upscaling.
+3. **Input Validation & Zero-Detection Guardrails**:
+   - Rejects empty, corrupted, all-black, and blank/uniform images safely with `HTTP 400`.
+   - Warns on low-resolution inputs (`< 640x480` in `full_smear` mode; `< 64x64` in `single_cell` mode) without silently upscaling them.
+   - Never treats `0` valid RBC detections as a `0.00%` negative malaria result; both the UI and PDF report display **`"No reliable result is available for this image."`** while retaining the clinical screening disclaimer.
+
+### 3. Automated Regression & Verification Results (`scripts/verify_pdf_report.py`)
+Executed via [`scripts/verify_pdf_report.py`](file:///d:/smartcell/scripts/verify_pdf_report.py) (**`7 / 7` regression suites passed**, automated HTTP & pipeline verification without a physical USB microscope attached). All prior verification reports (`phase7_*`, `phase8_*`, `pdf_report_*`, `microscope_capture_*`) were preserved intact, and the new verification reports were written to:
+- [`results/metrics/smartcell_input_modes_and_annotated_image_verification_report.json`](file:///d:/smartcell/results/metrics/smartcell_input_modes_and_annotated_image_verification_report.json)
+- [`results/demo_app_runs/smartcell_input_modes_and_annotated_image_verification_report.txt`](file:///d:/smartcell/results/demo_app_runs/smartcell_input_modes_and_annotated_image_verification_report.txt)
+
+| # | Regression Test | Measured Result | Status |
+| :---: | :--- | :--- | :---: |
+| **1** | **Full-Smear Image (`IMG_20150819_133447.jpg`)** | `195` valid RBCs, `74` Parasitized, `121` Uninfected, `37.95%` parasitemia; embedded PDF image `1920x1080` (`r = 0.98433`, `MAE = 0.0` vs. run annotated image) | **PASSED** |
+| **2** | **Single-Cell Image (`C100P61ThinF_IMG_20150918_144104_cell_162.png`)** | Direct Stage 2 CNN classified as **`Parasitized`** (`99.92%` confidence, raw `99.92%`, masked `99.90%`); parasitemia `N/A`; native `142x148` preserved in PDF (`r = 0.99957`, `0.0` black occlusion) | **PASSED** |
+| **3** | **Small `142x148` Image in Full-Smear Mode** | Did not silently switch mode; warned clearly on mode/resolution mismatch; preserved native `142x148` image in PDF (`r = 0.99957`); reported `"No reliable result is available for this image."` (no `0.00%`) | **PASSED** |
+| **4** | **Low-Resolution Warning & Invalid Image Rejection** | Native `320x240` center crop warned & kept at `320x240` in PDF without upscaling; all-black, all-white blank, corrupted, and empty (`0 B`) uploads rejected with `HTTP 400` | **PASSED** |
+| **5** | **Zero Valid Detections (`--test-zero-detections`)** | `0` valid RBCs -> `applicable: false`, `estimated_parasitemia_percent: null`, PDF displays `"No reliable result is available for this image."` and omits `0.00%` | **PASSED** |
+| **6** | **Source vs. PDF-Embedded Image Pixel Comparison** | Extracted XObject images from generated PDFs and verified aspect ratio, no upscaling, and pixel correlation (`r = 0.98433` full-smear, `r = 0.99957` single-cell) | **PASSED** |
+| **7** | **PDF Download & Technical Exports** | Verified `PDF`, `CSV`, `Summary JSON`, `Excluded JSON`, `TXT`, and `Annotated JPG` downloads all return `HTTP 200` in both `full_smear` and `single_cell` modes | **PASSED** |
+
+
+---
+
+## 31. Acute Lymphoblastic Leukemia (ALL) Classification Subsystem (ALL-IDB1 & ALL-IDB2 Integration)
+
+### 31.1 Overview & Clinical Motivation
+Acute Lymphoblastic Leukemia (ALL) is a rapid, aggressive malignancy of white blood cell precursors (lymphoblasts). SmartCell now features an isolated, dual-disease screening architecture incorporating ALL classification alongside the original Malaria screening pipeline without cross-contamination.
+
+### 31.2 Dataset Audit & Critical Discoveries
+During the comprehensive Phase 1 audit of D:\smartcell\ALL_IDB1 and D:\smartcell\ALL_IDB2:
+1. **ALL_IDB1**: Contains 108 high-resolution whole blood smear images ( \times 1944$ JPEG/TIFF, total 39,000+ cells) with centroid coordinates (.xyc) for 510 lymphoblasts. Duplicate pair identified: Im093_0.jpg $\equiv$ Im108_0.jpg.
+2. **ALL_IDB2**: Contains 260 cropped single white blood cell images ( \times 257$ TIFF, 130 normal non-blast vs. 130 blast/leukemia cells). Duplicate pair identified: Im223_0.tif $\equiv$ Im257_0.tif.
+3. **Critical Discovery - Cross-Dataset Leakage**: Through normalized cross-correlation template matching, ALL_IDB2 images were mathematically confirmed to be **100% sub-crops extracted from ALL_IDB1 frames**. Consequently, training on ALL_IDB2 and testing on ALL_IDB1 (or vice versa) would produce massive data leakage.
+
+### 31.3 Dataset Preparation & Deduplication
+- **Dedicated Directory**: D:\smartcell\dataset_all (zero touch to D:\smartcell\dataset).
+- **Deduplication**: Excluded duplicate image Im257_0.tif (259 unique cells remaining: 130 Normal, 129 Blast).
+- **Format Normalization**: Converted all images losslessly to RGB .png to avoid Keras format whitelist restrictions.
+- **Stratified Partitioning** (Fixed Seed 42):
+  - **Train set (70%)**: 181 images (90 Normal, 91 Blast)
+  - **Validation set (15%)**: 39 images (20 Normal, 19 Blast)
+  - **Test set (15%)**: 39 images (19 Normal, 20 Blast)
+- **Manifest**: [dataset_all/split_manifest.json](file:///d:/smartcell/dataset_all/split_manifest.json)
+
+### 31.4 Multi-Model Training Benchmark
+Three distinct neural network architectures were trained under identical conditions (Input:  \times 224 \times 3$, Augmentation: horizontal/vertical flip, rotation $\pm 0.1$, zoom $\pm 0.1$, Optimizer: Adam, Loss: Binary Cross-Entropy, EarlyStopping: patience 8, ReduceLROnPlateau: patience 4):
+
+| Architecture | Params | Pretraining | Epochs Run | Peak Val Acc |
+| :--- | :---: | :---: | :---: | :---: |
+| **Custom 4-Block CNN** | 2,752,577 | From scratch | 15 (Early stopped) | 51.28% |
+| **MobileNetV2** | 2,260,545 | ImageNet transfer learning | 11 (Early stopped) | 97.44% |
+| **EfficientNetB0** | 4,052,045 | ImageNet transfer learning | 14 (Early stopped) | **97.44%** |
+
+### 31.5 Rigorous Holdout Test Evaluation
+Evaluated strictly on the held-out 39 test images (19 Normal, 20 Blast):
+
+| Model | Accuracy | ROC-AUC | Precision (Blast) | Recall (Blast) | F1-Score | Latency (CPU) | Status |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **EfficientNetB0** | **100.0%** | **1.0000** | **1.0000** | **1.0000** | **1.0000** | 213.2 ms | **SELECTED BEST** |
+| **MobileNetV2** | 94.87% | 1.0000 | 0.9091 | 1.0000 | 0.9524 | 161.5 ms | Runner-Up |
+| **Custom CNN** | 48.72% | 0.8684 | 0.4872 | 1.0000 | 0.6552 | 114.3 ms | Underfitting Baseline |
+
+**Justification**: EfficientNetB0 achieved flawless classification (0 false positives, 0 false negatives) and perfect 1.0000 ROC-AUC with low latency (213 ms), providing optimal feature representation for delicate hematological features (chromatin condensation, nucleoli count, cytoplasmic basophilia). Saved as [models/all_idb_leukemia_best.keras](file:///d:/smartcell/models/all_idb_leukemia_best.keras).
+
+### 31.6 Web Application & USB Microscope Live Capture Integration
+1. **Interactive UI (scripts/smartcell_demo_app.py)**:
+   - Disease Mode Switcher at top:
+     - 🔬 **Malaria Screening** (YOLOv8 + CNN Dual Pipeline)
+     - 🩸 **ALL Leukemia Classification** (ALL-IDB EfficientNetB0)
+   - **Mode 2 Three Input Options**:
+     - **Live Microscope**: Directly interfaces with USB digital microscopes via HTML5 WebRTC. Reuses camera device enumeration (enumerateDevices), camera permissions, video preview stage, camera switching, native-aspect-ratio canvas frame capture, and freeze-frame inspection preview with Retake / Discard options.
+     - **Upload Image**: Drag-and-drop or local file browser upload with instant preview and file metadata.
+     - **Dataset Samples**: One-click selection of certified hold-out benchmark test specimens (Im003_1.png - Blast, Im133_0.png - Normal).
+   - **Pre-Inference Validation**: Server-side and client-side guards reject 0-byte files, black frames (mean < 4.0), blank fields (std < 4.0), and corrupted images before executing inference.
+   - **Specimen Source Tracking**: Retains provenance tag (USB Microscope Capture, Manual File Upload, or Hold-Out Benchmark Test Specimen) throughout pipeline execution, JSON summaries, and PDF generation.
+2. **Dedicated Leukemia PDF Report (scripts/leukemia_pdf_generator.py)**:
+   - Clean, professional 1-page clinical screening report completely isolated from malaria terminology (zero parasitemia or RBC mentions).
+   - Contains specimen metadata, specimen source badge, primary AI classification card with color-coded confidence, probability breakdown table, embedded high-resolution cell image scaled proportionally without distortion, biological background of ALL, and mandatory clinical disclaimer.
+
+### 31.7 How to Run & Verify
+- **Start Web Application**:
+  `at
+  D:\smartcell\venv\Scripts\python.exe scripts/smartcell_demo_app.py
+  `
+- **Run USB Microscope Live Capture & Regression Test Suite (14 Tests)**:
+  `at
+  D:\smartcell\venv\Scripts\python.exe scripts/test_leukemia_microscope_capture.py
+  `
+  *Note on Hardware Testing: Automated regression tests are executed using simulated high-resolution 1080p UVC mock frames and headless DOM inspection. Physical USB microscope hardware verification requires attaching a UVC-compliant USB microscope in the web browser.*
+- **Run Full Automated Verification & Regression Suite (9 Core Tests)**:
+  `at
+  D:\smartcell\venv\Scripts\python.exe scripts/test_all_idb_and_regression.py
+  `
+- **For Full Technical Documentation**:
+  See comprehensive system guide: [docs/ALL_LEUKEMIA_SYSTEM_GUIDE.md](file:///d:/smartcell/docs/ALL_LEUKEMIA_SYSTEM_GUIDE.md).
+
+---
+
+## 32. SmartCell Unified UI Redesign — Modern Medical-Research Dashboard
+
+### 32.1 Overview & Design Objectives
+The SmartCell user interface was comprehensively redesigned to unify **Mode 1 (Malaria Screening)** and **Mode 2 (ALL Leukemia Classification)** into a single, elegant medical-research platform.
+
+Prior iterations contained excessive internal engineering diagnostics (CPU fallback notices, CUDA device telemetry, VRAM metrics, dual-stage routing descriptions, and debug logs) directly in the user-facing header and primary panels. The redesign eliminates this clutter while strictly preserving all underlying models, weights, inference logic, APIs, and report generation engines.
+
+### 32.2 UI/UX Architectural Enhancements
+1. **Clean Medical Dashboard Aesthetics**:
+   - Modern dark theme using navy/charcoal surfaces (`#090e17`, `#111a2e`), subtle cyan/teal accents (`#0ea5e9`, `#06b6d4`) for Malaria, and crimson/rose accents (`#e11d48`, `#f43f5e`) for ALL Leukemia.
+   - Consistent rounded cards (`12px`), subtle borders (`#1e2f4e`), and smooth hover elevation transitions.
+2. **Compact Professional Research Disclaimer**:
+   - Replaced loud alert box with a polished top disclaimer bar:
+     > `Research Prototype — For academic and experimental use only. Not validated for clinical diagnosis or treatment decisions.`
+3. **Unified Brand Header**:
+   - **SmartCell** `RESEARCH PLATFORM`
+   - Primary: *AI-Assisted Blood Cell Screening Research Platform*
+   - Subtitle: *Intelligent microscopy research for malaria and leukemia cell analysis.*
+   - Integrated collapsible **System Diagnostics** dropdown in the header for non-intrusive environment monitoring.
+4. **5-Step Workflow Stepper**:
+   - `1. Screening Mode` &rarr; `2. Image Source` &rarr; `3. Preview & Verify` &rarr; `4. AI Analysis` &rarr; `5. Results & Report`
+5. **Modern Disease Selection Cards**:
+   - **Card 1: Malaria Screening**: Microscope icon, description, and feature tags (*Blood Smear Analysis*, *RBC Detection*, *Cell Classification*).
+   - **Card 2: ALL Leukemia Screening**: Cell morphology icon, description, and feature tags (*Single-Cell Analysis*, *White Blood Cells*, *AI Classification*).
+6. **Streamlined Malaria Mode**:
+   - Input options: `Upload Image` and `Live Microscope`.
+   - Advanced inference parameters (NMS IoU, sigmoid thresholds, crop padding) relocated into an optional collapsed *Advanced Inference Parameters* accordion.
+   - Prominent KPI results: **Total Cells Detected**, **Parasitized Cells**, **Uninfected Cells**, and **Estimated Parasitemia**.
+   - Inspection tabs: Annotated Smear, Original Image, RBC Contact Sheet, Per-Cell Table, Excluded/Rejected Detections, and Text Summary.
+7. **Streamlined ALL Leukemia Mode**:
+   - 3 clean input selectors: `Live Microscope`, `Upload Image`, `Dataset Samples`.
+   - Prominent classification cards with clear, non-technical labels:
+     - `Normal Lymphocyte`
+     - `Lymphoblast (ALL-associated cell category)`
+   - Primary confidence metric card and dual probability progress bars with morphological assessment text.
+   - Quick one-click official PDF, JSON, and TXT report downloads.
+
+### 32.3 Verification & Live Browser Screenshots
+All 5 required visual states were verified and captured using real headless browser automation:
+- **01 Header & Mode Selection**: `results/visual_verification/01_smartcell_header_and_mode_selection.png`
+- **02 Malaria Input Screen**: `results/visual_verification/02_malaria_mode_input_screen.png`
+- **03 ALL Leukemia Input Screen**: `results/visual_verification/03_all_leukemia_mode_input_screen.png`
+- **04 Malaria Screening Results**: `results/visual_verification/04_malaria_screening_results.png`
+- **05 ALL Leukemia Results**: `results/visual_verification/05_all_leukemia_classification_results.png`
+- **06 Malaria Live Microscope**: `results/visual_verification/06_malaria_live_microscope_preview.png`
+

@@ -1,0 +1,41 @@
+{
+  "success": true,
+  "disease_mode": "leukemia",
+  "run_id": "test_leukemia_run",
+  "timestamp": "2026-11-21 18:00:34 UTC",
+  "source_image": "Im003_1.png",
+  "original_dimensions": [
+    257,
+    257
+  ],
+  "target_resolution": [
+    224,
+    224
+  ],
+  "classification": {
+    "predicted_class": "Lymphoblast (ALL Leukemia)",
+    "predicted_class_id": 1,
+    "is_blast": true,
+    "confidence_percent": 86.99,
+    "probability_normal_lymphocyte": 0.1301,
+    "probability_lymphoblast": 0.8699,
+    "decision_threshold": 0.5
+  },
+  "performance": {
+    "inference_time_ms": 2802.97
+  },
+  "morphological_assessment": "Cell exhibits features suspicious for lymphoblasts (acute lymphoblastic leukemia): enlarged nucleus, high nuclear-to-cytoplasmic ratio, and abnormal chromatin texture.",
+  "model_metadata": {
+    "model_architecture": "EfficientNetB0 Transfer Learning",
+    "weights_source": "ImageNet + ALL-IDB2 Fine-Tuned",
+    "test_benchmark_accuracy": 100.0,
+    "test_benchmark_auc": 1.0
+  },
+  "files": {
+    "image": "input_image.png",
+    "pdf": "SmartCell_Leukemia_Report_test_leukemia_run.pdf",
+    "json": "leukemia_summary.json",
+    "txt": "leukemia_summary.txt"
+  },
+  "disclaimer": "SmartCell ALL Leukemia Screening is an experimental research prototype for scientific and educational purposes only. It is NOT a clinical medical diagnostic device. Final hematological diagnosis requires formal pathologist microscopy and flow cytometric immunophenotyping."
+}

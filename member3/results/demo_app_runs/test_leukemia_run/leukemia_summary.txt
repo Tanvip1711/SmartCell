@@ -1,0 +1,19 @@
+======================================================================
+SMARTCELL ALL LEUKEMIA ANALYSIS REPORT
+Run ID: test_leukemia_run | Date: 2026-11-21 18:00:34 UTC
+======================================================================
+
+Source Image:       Im003_1.png
+Original Size:      257x257 px
+Predicted Class:    Lymphoblast (ALL Leukemia)
+Model Confidence:   86.99%
+Prob(Normal):       13.01%
+Prob(Lymphoblast):  86.99%
+Inference Latency:  2803.0 ms
+
+Morphological Summary:
+  Cell exhibits features suspicious for lymphoblasts (acute lymphoblastic leukemia): enlarged nucleus, high nuclear-to-cytoplasmic ratio, and abnormal chromatin texture.
+
+Disclaimer:
+  SmartCell ALL Leukemia Screening is an experimental research prototype for scientific and educational purposes only. It is NOT a clinical medical diagnostic device. Final hematological diagnosis requires formal pathologist microscopy and flow cytometric immunophenotyping.
+======================================================================
