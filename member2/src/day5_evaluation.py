@@ -1,8 +1,6 @@
-
 import cv2
 import csv
 from pathlib import Path
-import matplotlib.pyplot as plt
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -11,11 +9,8 @@ dataset_dirs = [
     BASE_DIR / "dataset" / "all"
 ]
 
-output_base = (
-    BASE_DIR / "results" / "week2" / "evaluation"
-)
-
-output_base.mkdir(parents=True, exist_ok=True)
+segmentation_base = BASE_DIR / "results" / "week2" / "segmentation"
+output_base = BASE_DIR / "results" / "week2" / "evaluation"
 
 MIN_AREA = 100
 MAX_AREA = 20000
@@ -47,15 +42,12 @@ def get_candidates(mask):
             continue
 
         aspect_ratio = max(w, h) / max(min(w, h), 1)
-
         perimeter = cv2.arcLength(contour, True)
 
-        if perimeter > 0:
-            circularity = (
-                4 * 3.14159265 * area / (perimeter ** 2)
-            )
-        else:
-            circularity = 0
+        circularity = (
+            4 * 3.14159265 * area / (perimeter ** 2)
+            if perimeter > 0 else 0
+        )
 
         if aspect_ratio > MAX_ASPECT_RATIO:
             continue
@@ -64,7 +56,6 @@ def get_candidates(mask):
             continue
 
         valid.append({
-            "contour": contour,
             "area": area,
             "x": x,
             "y": y,
@@ -86,14 +77,17 @@ for dataset_dir in dataset_dirs:
     dataset_name = dataset_dir.name.lower()
 
     output_dir = output_base / dataset_name
+    crops_dir = output_dir / "crops"
+
     output_dir.mkdir(parents=True, exist_ok=True)
+    crops_dir.mkdir(parents=True, exist_ok=True)
 
     csv_path = output_dir / "evaluation_report.csv"
 
-    image_paths = [
+    image_paths = sorted([
         p for p in dataset_dir.iterdir()
         if p.is_file() and p.suffix.lower() in extensions
-    ]
+    ])
 
     if not image_paths:
         print("No images found:", dataset_dir)
@@ -112,7 +106,8 @@ for dataset_dir in dataset_dirs:
             "width",
             "height",
             "aspect_ratio",
-            "circularity"
+            "circularity",
+            "crop_path"
         ])
 
         for path in image_paths:
@@ -125,36 +120,56 @@ for dataset_dir in dataset_dirs:
 
             image = cv2.resize(image, (512, 512))
 
-            gray = cv2.cvtColor(
-                image, cv2.COLOR_BGR2GRAY
+            mask_path = (
+                segmentation_base
+                / dataset_name
+                / f"{path.stem}_otsu.png"
             )
 
-            blurred = cv2.GaussianBlur(
-                gray, (5, 5), 0
-            )
+            if mask_path.exists():
+                mask = cv2.imread(
+                    str(mask_path),
+                    cv2.IMREAD_GRAYSCALE
+                )
 
-            _, otsu = cv2.threshold(
-                blurred,
-                0,
-                255,
-                cv2.THRESH_BINARY + cv2.THRESH_OTSU
-            )
+                if mask is None:
+                    print("Cannot read mask:", mask_path)
+                    continue
 
-            normal_candidates = get_candidates(otsu)
-            inverse_candidates = get_candidates(
-                cv2.bitwise_not(otsu)
-            )
+                mask = cv2.resize(mask, (512, 512))
+
+            else:
+                print("Otsu mask missing. Creating fallback:", path.name)
+
+                gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+                blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+
+                _, mask = cv2.threshold(
+                    blurred,
+                    0,
+                    255,
+                    cv2.THRESH_BINARY + cv2.THRESH_OTSU
+                )
+
+            normal_candidates = get_candidates(mask)
+            inverse_mask = cv2.bitwise_not(mask)
+            inverse_candidates = get_candidates(inverse_mask)
 
             if len(inverse_candidates) > len(normal_candidates):
-                mask = cv2.bitwise_not(otsu)
+                selected_mask = inverse_mask
                 candidates = inverse_candidates
                 polarity = "inverted"
             else:
-                mask = otsu
+                selected_mask = mask
                 candidates = normal_candidates
                 polarity = "normal"
 
             annotated = image.copy()
+
+            cv2.imwrite(
+                str(output_dir / f"{path.stem}_mask.png"),
+                selected_mask
+            )
 
             for index, region in enumerate(candidates, start=1):
 
@@ -162,6 +177,13 @@ for dataset_dir in dataset_dirs:
                 y = region["y"]
                 w = region["w"]
                 h = region["h"]
+
+                crop = image[y:y + h, x:x + w]
+
+                crop_name = f"{path.stem}_candidate_{index}.png"
+                crop_path = crops_dir / crop_name
+
+                cv2.imwrite(str(crop_path), crop)
 
                 cv2.rectangle(
                     annotated,
@@ -191,13 +213,11 @@ for dataset_dir in dataset_dirs:
                     w,
                     h,
                     round(region["aspect_ratio"], 3),
-                    round(region["circularity"], 3)
+                    round(region["circularity"], 3),
+                    str(crop_path.relative_to(BASE_DIR))
                 ])
 
-            annotated_path = (
-                output_dir / f"{path.stem}_filtered.png"
-            )
-
+            annotated_path = output_dir / f"{path.stem}_filtered.png"
             cv2.imwrite(str(annotated_path), annotated)
 
             print(
@@ -206,29 +226,8 @@ for dataset_dir in dataset_dirs:
                 f"Polarity: {polarity}"
             )
 
-            plt.figure(figsize=(12, 5))
-
-            plt.subplot(1, 3, 1)
-            plt.imshow(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
-            plt.title("Original")
-            plt.axis("off")
-
-            plt.subplot(1, 3, 2)
-            plt.imshow(mask, cmap="gray")
-            plt.title("Selected Binary Mask")
-            plt.axis("off")
-
-            plt.subplot(1, 3, 3)
-            plt.imshow(
-                cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB)
-            )
-            plt.title("Filtered Candidates")
-            plt.axis("off")
-
-            plt.tight_layout()
-            plt.show()
-
     print("Report saved:", csv_path)
-    print("Annotated images saved:", output_dir)
+    print("Final candidate crops saved:", crops_dir)
+    print("Evaluation completed for:", dataset_name)
 
-print("Day 5 evaluation completed.")
+print("\nDay 5 candidate evaluation completed.")
