@@ -1,0 +1,8 @@
+# Core environment: classical pipeline + web app + CNN / leukemia models (Python 3.11 recommended)
+numpy>=1.26.0
+opencv-python>=4.9.0
+pillow>=10.0.0
+matplotlib>=3.8.0
+scikit-learn>=1.4.0
+reportlab>=4.0.0
+tensorflow>=2.16.0

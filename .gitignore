@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+venv_yolo/
+venv_yolo_gpu/
+
+# Model weights (see models/README.md for how to obtain / regenerate)
+*.keras
+*.pt
+*.h5
+
+# Large raw datasets (kept locally, not in git)
+cell_images/
+Polygon Set/
+Point Set/
+ALL_IDB1/
+ALL_IDB2/
+dataset_all/
+Testing_images/
+yolo_malaria/images/
+dataset/train/
+dataset/val/
+dataset/test/
+
+# Generated at runtime
+results/classical/latest/
+results/demo_app_runs/uploads/
+.DS_Store

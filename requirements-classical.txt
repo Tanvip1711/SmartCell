@@ -1,0 +1,4 @@
+# Minimal environment: only the classical image-processing pipeline (python -m smartcell classical)
+numpy>=1.26.0
+opencv-python>=4.9.0
+matplotlib>=3.8.0

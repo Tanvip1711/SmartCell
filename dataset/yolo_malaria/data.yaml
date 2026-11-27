@@ -1,0 +1,11 @@
+# SmartCell YOLO Malaria Dataset Configuration
+# Source: NIH-NLM Thin Blood Smears Pf (Polygon Set)
+path: yolo_malaria  # placeholder - scripts/prepare_yolo_malaria.py regenerates this file with the absolute path for your machine
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: Uninfected RBC
+  1: Parasitized RBC
+  2: WBC
