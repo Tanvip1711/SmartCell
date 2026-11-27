@@ -1,0 +1,16 @@
+{
+    "image_size": 224,
+    "threshold": 0.9,
+    "class_mapping": {
+        "0": "NON_CELL",
+        "1": "CELL"
+    },
+    "metrics": {
+        "test_accuracy": 1.0,
+        "non_cell_false_accept_rate": 0.0,
+        "cell_false_rejection_rate": 0.0,
+        "test_images": 12
+    },
+    "model_name": "MobileNetV2",
+    "description": "Binary classifier for blood-cell microscopy image validation. It is a research screening filter, not a guarantee of image authenticity."
+}
